@@ -45,6 +45,9 @@ export default defineNuxtConfig({
   },
   icon: {
     serverBundle: { collections: ["lucide"] },
+    // 构建时扫描源码里用到的 i-lucide-* 图标，内联进客户端 bundle：
+    // 图标随包加载、首次弹出菜单也即时显示，不再按需从网络拉取（消除菜单图标延迟）。
+    clientBundle: { scan: true },
   },
   // 本项目只用系统字体栈；关闭远程字体 provider，避免离线/Workers 构建期联网
   fonts: {

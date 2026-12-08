@@ -103,7 +103,7 @@ const route = useRoute();
 const router = useRouter();
 const requestFetch = useRequestFetch();
 const { clearIdentityCaches } = useIdentityCache();
-const { fetch: refreshUserSession } = useUserSession();
+const { fetch: refreshUserSession, user: sessionUser } = useUserSession();
 
 const { data: nav } = useQuery({
   key: qk.nav(),
@@ -114,7 +114,11 @@ const { data: nav } = useQuery({
     ),
 });
 
-const user = computed(() => nav.value?.user ?? null);
+// 登录态与 dashboard layout 保持同一主来源（useUserSession cookie 反射），
+// nav.user 作为兜底；避免切回前台时 nav 缓存短暂为空而误显示为游客。
+const user = computed<SessionUser | null>(
+  () => (sessionUser.value as SessionUser | null) ?? nav.value?.user ?? null,
+);
 const categories = computed<Category[]>(() => nav.value?.categories ?? []);
 /** 当前分类筛选（/?sort=slug）；分类不单独占路由 */
 const activeSlug = computed(() => {

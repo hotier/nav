@@ -23,6 +23,10 @@
             class="size-3.5 text-muted-foreground/50 group-data-[highlighted]:text-primary"
           />
         </template>
+
+        <template #empty>
+          <div class="px-4 py-8 text-center text-sm text-muted-foreground">没有匹配的结果</div>
+        </template>
       </UCommandPalette>
     </template>
   </MorphModal>
