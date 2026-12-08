@@ -205,7 +205,7 @@ interface RowCategory extends Category {
 const columns: DataTableColumn<RowCategory>[] = [
   { id: "name", key: "name", header: "分类", width: "full", sortable: true },
   { id: "linkCount", header: "链接数", width: "auto", align: "end" },
-  { id: "owner", header: "创建者", width: "auto", hideBelow: "lg" },
+  { id: "owner", header: "创建者", width: "auto" },
   { id: "visibility", header: "可见性", width: "auto" },
   { id: "actions", header: "操作", width: "auto", align: "end" },
 ];

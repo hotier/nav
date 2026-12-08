@@ -74,6 +74,12 @@ export default defineApiHandler(async (event) => {
         else linksByCategory.set(link.categoryId, [link]);
       }
 
+      // 分类 id → 创建人（顶层与子分类都能取到，用于展示「创建者」）
+      const userByCategory = new Map<string, { id: string; name: string | null; username: string | null; image: string | null }>();
+      for (const { category, user } of rows) {
+        if (user?.id) userByCategory.set(category.id, user);
+      }
+
       return topRows.map(({ category, user }) => ({
         ...category,
         user: user?.id ? user : null,
@@ -81,6 +87,7 @@ export default defineApiHandler(async (event) => {
           .filter((child) => child.category.parentId === category.id)
           .map((child) => ({
             ...child.category,
+            user: userByCategory.get(child.category.id) ?? null,
             links: linksByCategory.get(child.category.id) ?? [],
           })),
         links: linksByCategory.get(category.id) ?? [],

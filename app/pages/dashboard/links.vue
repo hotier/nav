@@ -262,7 +262,7 @@ type LinkPatch = Partial<
 const columns: DataTableColumn<LinkRow>[] = [
   { id: "link", key: "title", header: "链接", width: "full" },
   { id: "category", header: "分类", width: "auto" },
-  { id: "owner", header: "创建者", width: "auto", hideBelow: "lg" },
+  { id: "owner", header: "创建者", width: "auto" },
   { id: "visibility", header: "可见性", width: "auto" },
   { id: "createdAt", key: "createdAt", header: "创建时间", width: "auto", sortable: true },
   { id: "actions", header: "操作", width: "auto", align: "end" },
