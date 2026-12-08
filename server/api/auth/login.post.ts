@@ -4,6 +4,7 @@ import { getDb } from "~~/server/utils/db";
 import { createSession } from "~~/server/utils/session";
 import { getClientIp, isRateLimited } from "~~/server/utils/rate-limit";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { users } from "~~/server/database/schema";
 
 export default defineApiHandler(async (event) => {
@@ -34,9 +35,29 @@ export default defineApiHandler(async (event) => {
   }
 
   const valid = await bcrypt.compare(password, user.password);
-  if (!valid) return fail(event, 401, "用户名或密码错误");
+  if (!valid) {
+    // 记录失败登录（排查账号异常时的关键线索），ip 从 event 取
+    await recordAudit(getDb(), event, {
+      operator: { id: user.id, name: user.name },
+      action: "login",
+      entityType: "Auth",
+      entityId: user.id,
+      entityLabel: user.email ?? user.name ?? user.id,
+      details: { success: false, reason: "bad_password", loginName: username },
+    }).catch(() => {});
+    return fail(event, 401, "用户名或密码错误");
+  }
 
   await createSession(event, user.id);
+
+  await recordAudit(getDb(), event, {
+    operator: { id: user.id, name: user.name },
+    action: "login",
+    entityType: "Auth",
+    entityId: user.id,
+    entityLabel: user.email ?? user.name ?? user.id,
+    details: { success: true, loginName: username },
+  }).catch(() => {});
 
   return {
     success: true,

@@ -13,7 +13,6 @@
       :class="active ? 'text-primary' : 'group-hover:text-primary'"
     />
     <span class="flex-1 truncate">{{ label }}</span>
-    <UIcon v-if="active" name="i-lucide-chevron-right" class="h-3.5 w-3.5" />
   </NuxtLink>
 </template>
 

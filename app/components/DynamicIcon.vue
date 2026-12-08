@@ -5,19 +5,9 @@
 <script setup lang="ts">
 /**
  * 动态渲染分类图标（存库为 lucide PascalCase 名，如 Gamepad2）。
- * @nuxt/icon serverBundle 提供 lucide 全集，任意合法图标名都能 SSR/客户端渲染。
+ * 转换逻辑统一在 `~/utils/icons`，保证与 USelect / 命令面板等处的图标名一致。
  */
-const props = defineProps<{ name: string; className?: string }>();
+const props = defineProps<{ name?: string | null; className?: string }>();
 
-const iconName = computed(() => `i-lucide-${kebab(props.name) || "folder"}`);
-
-function kebab(name: string): string {
-  const raw = (name || "").trim();
-  if (!raw) return "folder";
-  return raw
-    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
-    .replace(/\s+/g, "-")
-    .toLowerCase();
-}
+const iconName = computed(() => categoryIconName(props.name));
 </script>

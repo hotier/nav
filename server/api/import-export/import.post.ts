@@ -5,6 +5,7 @@ import { requireSession } from "~~/server/utils/session";
 import { incrementTableVersion } from "~~/server/utils/queries";
 import { cleanUrl, linkUrlKey, recognizeUrl } from "~~/server/utils/recognize-url";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { categories, links } from "~~/server/database/schema";
 
 const importSchema = z.object({
@@ -235,11 +236,23 @@ export default defineApiHandler(async (event) => {
       .from(links)
       .where(eq(links.userId, session.user.id));
     // 库内已存在 + 本次导入文件内部重复都要去掉，否则会撞唯一约束
-    const seenUrlKeys = new Set(existingLinks.map((l) => l.urlKey));
+    const existingKeySet = new Set(existingLinks.map((l) => l.urlKey));
+    const seenUrlKeys = new Set(existingKeySet);
+
+    /** 被跳过的条目：区分「库里已有」与「文件内重复」，前端可分别提示 */
+    const conflicts: Array<{ title: string; url: string; reason: "existing" | "duplicate" }> = [];
 
     const newLinks = bookmarkLinks.flatMap((link) => {
       const urlKey = linkUrlKey(link.url);
-      if (!urlKey || seenUrlKeys.has(urlKey)) return [];
+      if (!urlKey) return [];
+      if (existingKeySet.has(urlKey)) {
+        conflicts.push({ title: link.title, url: link.url, reason: "existing" });
+        return [];
+      }
+      if (seenUrlKeys.has(urlKey)) {
+        conflicts.push({ title: link.title, url: link.url, reason: "duplicate" });
+        return [];
+      }
       seenUrlKeys.add(urlKey);
       return [{ ...link, urlKey }];
     });
@@ -248,6 +261,7 @@ export default defineApiHandler(async (event) => {
       return {
         imported: 0,
         skipped: bookmarkLinks.length,
+        conflicts,
         message: "所有链接已存在",
       };
     }
@@ -276,6 +290,18 @@ export default defineApiHandler(async (event) => {
 
       await incrementTableVersion("Category", tx);
       await incrementTableVersion("Link", tx);
+      await recordAudit(tx, event, {
+        operator: session.user,
+        action: "import",
+        entityType: "Link",
+        entityLabel: `导入 ${created.length} 个链接`,
+        details: {
+          format: format,
+          categoryId: targetCategoryId,
+          imported: created.length,
+          skipped: bookmarkLinks.length - created.length,
+        },
+      });
       return created;
     });
 
@@ -287,6 +313,7 @@ export default defineApiHandler(async (event) => {
     return {
       imported: createdLinks.length,
       skipped: bookmarkLinks.length - createdLinks.length,
+      conflicts,
       message: `成功导入 ${createdLinks.length} 个链接`,
     };
   } catch (error) {

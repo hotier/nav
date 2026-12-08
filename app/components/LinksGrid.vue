@@ -1,15 +1,22 @@
 <template>
   <div>
+    <!--
+      auto-animate：容器上挂 ref，子元素增删/排序自动获得过渡。
+      与 vue-draggable-plus 共存时，拖拽由它自己的 animation 处理，
+      这里主要覆盖「批量删除、筛选、写操作后列表变化」这类非拖拽变更。
+    -->
     <VueDraggable
+      ref="gridRef"
       v-model="items"
       :animation="180"
       handle=".drag-handle"
       :disabled="!canDrag"
+      style="view-transition-name: links-grid"
       :class="[
         'animate-fade-in-up delay-100',
         view === 'compact'
           ? 'flex flex-col gap-2'
-          : 'grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5',
+          : 'grid grid-cols-1 gap-3 auto-rows-fr sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5',
       ]"
       @end="persistOrder"
     >
@@ -43,9 +50,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { VueDraggable } from "vue-draggable-plus";
+import { useAutoAnimate } from "@formkit/auto-animate/vue";
 import type { Category, Link as LinkType } from "~~/shared/types";
 
 const toast = useAppToast();
+
+/** 列表增删/排序自动过渡（150ms，与站点其他过渡时长一致） */
+const [gridRef] = useAutoAnimate({ duration: 150, easing: "ease-out" });
 
 const props = withDefaults(
   defineProps<{

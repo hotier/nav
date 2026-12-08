@@ -5,6 +5,7 @@ import { createCategorySchema } from "~~/server/utils/validators";
 import { generateSlug } from "~~/server/utils/slug";
 import { incrementTableVersion } from "~~/server/utils/queries";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { categories } from "~~/server/database/schema";
 
 export default defineApiHandler(async (event) => {
@@ -52,6 +53,14 @@ export default defineApiHandler(async (event) => {
       })
       .returning();
     await incrementTableVersion("Category", tx);
+    await recordAudit(tx, event, {
+      operator: session.user,
+      action: "category.create",
+      entityType: "Category",
+      entityId: created.id,
+      entityLabel: created.name,
+      details: { name: created.name, isPublic: created.isPublic, parentId: created.parentId },
+    });
     return created;
   });
 

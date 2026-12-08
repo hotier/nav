@@ -31,5 +31,22 @@ export default defineAppConfig({
         ],
       },
     },
+
+    /*
+     * ── 弹窗/浮层动画规范（硬约定）────────────────────────────────
+     * 1. 所有弹窗、浮层（UModal / USlideover / UPopover / UDropdownMenu /
+     *    UCommandPalette / UDialog）一律「从哪来回哪去」：进场与退场方向必须
+     *    对称一致，由组件原生过渡保证。
+     * 2. 优先使用 Nuxt UI / Reka UI 原生过渡，不要自定义 transition slot、
+     *    不要覆盖 overlay/content 的定位与 animation 类。
+     * 3. content slot 只允许追加“尺寸/间距/圆角”类（max-w-*、p-*、rounded-*），
+     *    不得追加 fixed/absolute/inset/top/left/translate/animate-* 等会
+     *    破坏定位或过渡的类。
+     *
+     * 历史教训：曾给 content 追加 fixed / w-* / max-h-*，覆盖掉主题里负责居中
+     * 与侧边定位的关键类（`top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2`、
+     * `inset-y-0 right-0`），导致弹窗跑到视口左上、抽屉贴错边、进出动画不对称。
+     * 默认主题已自带 scale/fade 进出自配对动画，无需再定制。
+     */
   },
 });

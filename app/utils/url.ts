@@ -2,6 +2,13 @@
 export function cleanUrl(raw: string): string {
   if (!raw) return "";
   let url = raw.trim().replace(/[\u200B-\u200D\uFEFF]/g, "");
+  if (!url) return "";
+
+  // 未带协议：自动补 https://（用户可直接输入 example.com）
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url)) {
+    // 兼容 //example.com 协议相对写法
+    url = url.startsWith("//") ? `https:${url}` : `https://${url}`;
+  }
 
   const protoEnd = url.indexOf("://");
   if (protoEnd !== -1) {
@@ -10,6 +17,14 @@ export function cleanUrl(raw: string): string {
     url = url.slice(0, protoEnd + 3) + cleanedRest;
   }
   return url;
+}
+
+/** 判断一个字符串是否像一个可补全的裸域名（不含协议，含点、无空格） */
+export function isBareDomain(raw: string): boolean {
+  const s = raw.trim();
+  if (!s || /\s/.test(s)) return false;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) return false; // 已有协议
+  return /^[^\s/]+\.[^\s/]{2,}/.test(s); // 形如 example.com / example.com/path
 }
 
 /** 通过服务端 /api/favicon 代理加载外部图片 */

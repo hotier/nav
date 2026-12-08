@@ -38,6 +38,24 @@ export interface Link {
   user?: { id: string; name: string | null; username: string | null; image: string | null };
 }
 
+/** 操作审计日志（后台排查用，只读） */
+export interface AuditLog {
+  id: string;
+  operatorId: string | null;
+  operatorName: string | null;
+  /** 操作类型：login / logout / link.create / link.update / link.delete / ... */
+  action: string;
+  /** 实体类型：Link / Category / User / Account / Auth */
+  entityType: string;
+  entityId: string | null;
+  entityLabel: string | null;
+  /** 关键参数 / 前后快照（JSON 字符串） */
+  details: string | null;
+  ip: string | null;
+  userAgent: string | null;
+  createdAt: string | Date;
+}
+
 export interface SessionUser {
   id: string;
   name: string | null;

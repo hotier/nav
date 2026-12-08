@@ -3,6 +3,7 @@ import { getDbPool } from "~~/server/utils/db";
 import { requireSession } from "~~/server/utils/session";
 import { incrementTableVersion } from "~~/server/utils/queries";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { links } from "~~/server/database/schema";
 
 export default defineApiHandler(async (event) => {
@@ -20,6 +21,13 @@ export default defineApiHandler(async (event) => {
         .where(and(eq(links.id, update.id), eq(links.userId, session.user.id)));
     }
     await incrementTableVersion("Link", tx);
+    await recordAudit(tx, event, {
+      operator: session.user,
+      action: "link.reorder",
+      entityType: "Link",
+      entityLabel: `重排 ${updates.length} 个链接`,
+      details: { count: updates.length, ids: updates.map((u) => u.id) },
+    });
   });
 
   return { success: true };

@@ -7,6 +7,7 @@ import { assertCanAddLinkToCategory } from "~~/server/utils/permissions";
 import { cleanUrl, linkUrlKey } from "~~/server/utils/recognize-url";
 import { probeImageUrl } from "~~/server/utils/probe-image";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { linkColumns } from "~~/server/database/link-columns";
 import { categories, links } from "~~/server/database/schema";
 
@@ -107,6 +108,54 @@ export default defineApiHandler(async (event) => {
     const link = await getDbPool().transaction(async (tx) => {
       const [updated] = await tx.update(links).set(data).where(eq(links.id, id)).returning();
       await incrementTableVersion("Link", tx);
+
+      const changed = Object.keys(result.data);
+      // 只改了分类 → 视为「移动」，单独记为 link.move，带上目标分类名便于排查
+      const isPureMove = changed.length === 1 && changed[0] === "categoryId";
+      let moveTargetName: string | null = null;
+      if (isPureMove && updated.categoryId !== existing.categoryId) {
+        const [targetCat] = await tx
+          .select({ name: categories.name })
+          .from(categories)
+          .where(eq(categories.id, updated.categoryId))
+          .limit(1);
+        moveTargetName = targetCat?.name ?? null;
+      }
+
+      await recordAudit(tx, event, {
+        operator: session.user,
+        action: isPureMove ? "link.move" : "link.update",
+        entityType: "Link",
+        entityId: id,
+        entityLabel: updated.title,
+        details: isPureMove
+          ? {
+              fromCategoryId: existing.categoryId,
+              toCategoryId: updated.categoryId,
+              toCategoryName: moveTargetName,
+              editedOthers: !isOwner,
+            }
+          : {
+              changed,
+              before: {
+                title: existing.title,
+                url: existing.url,
+                categoryId: existing.categoryId,
+                isPrivate: existing.isPrivate,
+                isHidden: existing.isHidden,
+                isPinned: existing.isPinned,
+              },
+              after: {
+                title: updated.title,
+                url: updated.url,
+                categoryId: updated.categoryId,
+                isPrivate: updated.isPrivate,
+                isHidden: updated.isHidden,
+                isPinned: updated.isPinned,
+              },
+              editedOthers: !isOwner,
+            },
+      });
       return updated;
     });
 

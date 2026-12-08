@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-6">
+  <div class="flex h-[calc(100dvh-2.5rem)] flex-col gap-4 overflow-hidden">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div>
         <h1 class="text-2xl font-bold text-foreground font-display">用户管理</h1>
@@ -38,87 +38,117 @@
       </UButton>
     </div>
 
-    <div class="overflow-x-auto rounded-2xl border border-border bg-card">
-      <table class="w-full min-w-[720px] border-collapse text-left">
-        <thead class="bg-muted/50 text-xs font-medium text-muted-foreground">
-          <tr>
-            <!-- 列宽策略与链接/分类管理页一致：用户列吃剩余宽度，其余列收缩到内容宽度 -->
-            <th class="w-full px-4 py-2.5">用户</th>
-            <th class="w-px whitespace-nowrap px-3 py-2.5">角色</th>
-            <th class="w-px whitespace-nowrap px-3 py-2.5 text-right">链接数</th>
-            <th class="hidden w-px whitespace-nowrap px-3 py-2.5 md:table-cell">注册时间</th>
-            <th class="w-px whitespace-nowrap px-3 py-2.5 text-right">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="row in filteredRows"
-            :key="row.id"
-            class="border-b border-border/60 transition-colors hover:bg-muted/40"
-          >
-            <td class="w-full min-w-0 px-4 py-3">
-              <div class="flex min-w-0 items-center gap-3">
-                <UAvatar
-                  :src="row.image ? proxyImageUrl(row.image, 96) : undefined"
-                  :alt="row.name || row.username || 'U'"
-                  size="sm"
-                  class="shrink-0"
-                />
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5">
-                    <span class="truncate text-sm font-medium text-foreground">{{ row.name || row.username || "未命名" }}</span>
-                    <UBadge v-if="row.id === currentUserId" size="sm" color="primary" variant="subtle">我</UBadge>
-                  </div>
-                  <p class="truncate text-xs text-muted-foreground">
-                    {{ row.username ? `@${row.username}` : "" }}{{ row.username && row.email ? " · " : "" }}{{ row.email || "" }}
-                  </p>
-                </div>
-              </div>
-            </td>
-            <td class="w-px whitespace-nowrap px-3 py-3">
-              <div class="flex flex-wrap items-center gap-1">
-                <UBadge :color="row.role === 'admin' ? 'primary' : 'neutral'" variant="subtle" size="sm">
-                  {{ row.role === "admin" ? "管理员" : "普通用户" }}
-                </UBadge>
-                <UBadge v-if="row.isSystemAdmin" color="warning" variant="subtle" size="sm">系统</UBadge>
-              </div>
-            </td>
-            <td class="w-px whitespace-nowrap px-3 py-3 text-right text-sm tabular-nums text-muted-foreground">
-              {{ row._count?.links ?? 0 }}
-            </td>
-            <td class="hidden w-px whitespace-nowrap px-3 py-3 text-xs tabular-nums text-muted-foreground md:table-cell">
-              {{ formatDate(row.createdAt) }}
-            </td>
-            <td class="w-px whitespace-nowrap px-3 py-3 text-right">
-              <UDropdownMenu :items="rowMenu(row)" :content="{ align: 'end' }">
-                <UButton
-                  variant="ghost"
-                  color="neutral"
-                  size="xs"
-                  square
-                  icon="i-lucide-ellipsis-vertical"
-                  aria-label="用户操作"
-                />
-              </UDropdownMenu>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div class="min-h-0 flex-1">
+    <DataTable
+      v-model:selected="selectedIds"
+      :columns="columns"
+      :data="filteredRows"
+      row-key="id"
+      selectable
+      sticky-header
+      :loading="pending"
+      :loading-rows="6"
+      :min-width="720"
+      body-height="fill"
+      class="h-full"
+      empty-text="还没有用户"
+      @update:selected="onSelectionChange"
+    >
+      <template #cell-user="{ row }">
+        <div class="flex min-w-0 items-center gap-3">
+          <UAvatar
+            :src="row.image ? proxyImageUrl(row.image, 96) : undefined"
+            :alt="row.name || row.username || 'U'"
+            size="sm"
+            class="shrink-0"
+          />
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="truncate text-sm font-medium text-foreground">{{ row.name || row.username || "未命名" }}</span>
+              <StatusBadge v-if="row.id === currentUserId" color="primary">我</StatusBadge>
+            </div>
+            <p class="truncate text-xs text-muted-foreground">
+              {{ row.email || "—" }}
+            </p>
+          </div>
+        </div>
+      </template>
 
-      <!-- 加载态：骨架行，与最终表格行高一致，避免内容跳动 -->
-      <div v-if="pending" class="space-y-2 p-3">
-        <USkeleton v-for="i in 6" :key="i" class="h-11 w-full rounded-lg" />
-      </div>
-      <EmptyState
-        v-else-if="filteredRows.length === 0"
-        compact
-        icon="i-lucide-users"
-        :title="search || roleFilter !== 'all' ? '没有符合条件的用户' : '还没有用户'"
-        :description="search || roleFilter !== 'all' ? '调整筛选条件后重试' : ''"
-      />
+      <template #cell-role="{ row }">
+        <div class="flex flex-wrap items-center gap-1">
+          <StatusBadge :color="row.role === 'admin' ? 'primary' : 'neutral'">
+            {{ row.role === "admin" ? "管理员" : "普通用户" }}
+          </StatusBadge>
+          <StatusBadge v-if="row.isSystemAdmin" color="warning">系统</StatusBadge>
+        </div>
+      </template>
+
+      <template #cell-linkCount="{ row }">
+        <span class="text-sm tabular-nums text-muted-foreground">{{ row._count?.links ?? 0 }}</span>
+      </template>
+
+      <template #cell-createdAt="{ row }">
+        <span class="text-xs tabular-nums text-foreground">{{ formatDateTime(row.createdAt) }}</span>
+      </template>
+
+      <template #cell-actions="{ row }">
+        <UDropdownMenu :items="rowMenu(row)" :content="{ align: 'end' }">
+          <UButton
+            variant="ghost"
+            color="neutral"
+            size="xs"
+            square
+            icon="i-lucide-ellipsis"
+            aria-label="用户操作"
+          />
+        </UDropdownMenu>
+      </template>
+
+      <template #empty>
+        <EmptyState
+          compact
+          icon="i-lucide-users"
+          :title="search || roleFilter !== 'all' ? '没有符合条件的用户' : '还没有用户'"
+          :description="search || roleFilter !== 'all' ? '调整筛选条件后重试' : ''"
+        />
+      </template>
+    </DataTable>
     </div>
 
-    <UModal v-model:open="createOpen" title="新建用户" :ui="{ content: 'max-w-lg' }">
+    <!-- 批量操作条：选中后固定在底部 -->
+    <Transition
+      enter-active-class="transition duration-200 ease-out"
+      enter-from-class="translate-y-3 opacity-0"
+      enter-to-class="translate-y-0 opacity-100"
+      leave-active-class="transition duration-150 ease-in"
+      leave-from-class="translate-y-0 opacity-100"
+      leave-to-class="translate-y-3 opacity-0"
+    >
+      <div
+        v-if="selectedIds.length > 0"
+        class="sticky bottom-4 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card/95 px-3 py-2 shadow-lg backdrop-blur"
+      >
+        <span class="text-sm font-medium text-foreground">
+          已选 <span class="tabular-nums text-primary">{{ selectedIds.length }}</span> 项
+        </span>
+        <div class="ml-auto flex flex-wrap items-center gap-2">
+          <UButton size="xs" variant="soft" color="neutral" icon="i-lucide-shield" @click="requestBatchRole('admin')">
+            设为管理员
+          </UButton>
+          <UButton size="xs" variant="soft" color="neutral" icon="i-lucide-user-round" @click="requestBatchRole('user')">
+            设为普通用户
+          </UButton>
+          <UButton size="xs" variant="soft" color="error" icon="i-lucide-trash-2" @click="requestBatchDelete">
+            删除
+          </UButton>
+          <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-x" @click="clearSelection">
+            取消选择
+          </UButton>
+        </div>
+      </div>
+    </Transition>
+
+    <MorphModal v-model:open="createOpen" title="新建用户" :ui="{ content: 'max-w-lg' }">
       <template #body>
         <form class="space-y-4" @submit.prevent="handleCreate">
           <UFormField label="用户名" required>
@@ -147,9 +177,9 @@
           </div>
         </form>
       </template>
-    </UModal>
+    </MorphModal>
 
-    <UModal v-model:open="resetOpen" title="重置密码" :ui="{ content: 'max-w-md' }">
+    <MorphModal v-model:open="resetOpen" title="重置密码" :ui="{ content: 'max-w-md' }">
       <template #body>
         <form class="space-y-4" @submit.prevent="handleReset">
           <p class="text-sm text-muted-foreground">
@@ -169,7 +199,7 @@
           </div>
         </form>
       </template>
-    </UModal>
+    </MorphModal>
 
     <ConfirmDialog
       :open="deleteOpen"
@@ -181,12 +211,27 @@
       @update:open="(v) => { if (!v) deleteTarget = null }"
       @confirm="confirmDelete"
     />
+
+    <!-- 所有批量操作统一走这一个确认框 -->
+    <ConfirmDialog
+      :open="batchConfirmOpen"
+      :title="batchConfirmMeta?.title ?? '批量操作'"
+      :confirm-label="batchConfirmMeta?.label ?? '确认'"
+      :loading="batchConfirm.loading"
+      :impact="batchConfirmMeta?.impact ?? []"
+      :irreversible="batchConfirmMeta?.irreversible ?? false"
+      :danger="batchConfirmMeta?.danger ?? false"
+      @update:open="(v) => { if (!v) batchConfirmOpen = false }"
+      @confirm="confirmBatchAction"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import type { DropdownMenuItem } from "@nuxt/ui";
 import type { SessionUser } from "~~/shared/types";
+import type { DataTableColumn } from "~/components/ui/data-table/types";
+import DataTable from "~/components/ui/data-table/DataTable.vue";
 
 definePageMeta({ middleware: ["auth", "admin"], layout: "dashboard" });
 
@@ -201,6 +246,15 @@ interface UserRow {
   createdAt: string;
   _count?: { links: number };
 }
+
+/** 表格列定义：虚拟列（user/role/linkCount/createdAt/actions）通过 #cell-<id> 插槽渲染 */
+const columns: DataTableColumn<UserRow>[] = [
+  { id: "user", key: "name", header: "用户", width: "full" },
+  { id: "role", key: "role", header: "角色", width: "auto", sortable: true },
+  { id: "linkCount", header: "链接数", width: "auto", align: "end" },
+  { id: "createdAt", key: "createdAt", header: "创建时间", width: "auto", sortable: true },
+  { id: "actions", header: "操作", width: "auto", align: "end" },
+];
 
 const requestFetch = useRequestFetch();
 const toast = useAppToast();
@@ -254,10 +308,21 @@ const roleItems = [
   { label: "管理员", value: "admin" },
 ];
 
-function formatDate(value: string): string {
+/** 创建时间：统一按北京时间（Asia/Shanghai）显示到分钟，不随查看者浏览器时区漂移 */
+function formatDateTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toISOString().slice(0, 10);
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -429,5 +494,152 @@ function rowMenu(row: UserRow): DropdownMenuItem[][] {
   }
 
   return items;
+}
+
+/* ------------------------------ 批量操作 ------------------------------ */
+
+const selectedIds = ref<string[]>([]);
+
+function onSelectionChange(ids: string[]) {
+  selectedIds.value = ids;
+}
+
+function clearSelection() {
+  selectedIds.value = [];
+}
+
+/** 当前选中且允许操作的行（排除系统管理员与自己） */
+const actionableSelected = computed(() =>
+  userRows.value.filter(
+    (row) => selectedIds.value.includes(row.id) && !row.isSystemAdmin && row.id !== currentUserId.value,
+  ),
+);
+
+const batchApplying = ref(false);
+
+/* ---------------------- 批量操作确认（全部先弹确认框） ---------------------- */
+
+type BatchKind = "to-admin" | "to-user" | "delete";
+
+const batchConfirm = ref<{ kind: BatchKind | null; loading: boolean }>({ kind: null, loading: false });
+
+const batchConfirmMeta = computed(() => {
+  const kind = batchConfirm.value.kind;
+  const count = actionableSelected.value.length;
+  if (!kind) return null;
+
+  if (kind === "delete") {
+    const linkTotal = actionableSelected.value.reduce((sum, row) => sum + (row._count?.links ?? 0), 0);
+    const impact = [`将删除 ${count} 个用户`];
+    if (linkTotal > 0) impact.push(`这些用户的 ${linkTotal} 个链接会一并删除`);
+    impact.push("这些用户创建的分类会一并删除");
+    return { title: "批量删除用户", label: "确认删除", impact, irreversible: true, danger: true };
+  }
+
+  const toAdmin = kind === "to-admin";
+  return {
+    title: toAdmin ? "批量设为管理员" : "批量设为普通用户",
+    label: toAdmin ? "设为管理员" : "设为普通用户",
+    impact: [
+      `将把选中的 ${count} 个用户${toAdmin ? "设为管理员" : "设为普通用户"}`,
+      toAdmin ? "管理员可以管理所有用户与内容" : "普通用户只能管理自己创建的内容",
+    ],
+    irreversible: false,
+    danger: false,
+  };
+});
+
+const batchConfirmOpen = computed({
+  get: () => batchConfirm.value.kind !== null,
+  set: (open: boolean) => {
+    if (!open) batchConfirm.value = { kind: null, loading: false };
+  },
+});
+
+function requestBatchRole(role: "admin" | "user") {
+  if (actionableSelected.value.length === 0) {
+    toast.warning("选中的用户都不可修改");
+    return;
+  }
+  batchConfirm.value = { kind: role === "admin" ? "to-admin" : "to-user", loading: false };
+}
+
+function requestBatchDelete() {
+  if (actionableSelected.value.length === 0) {
+    toast.warning("选中的用户都不可删除");
+    return;
+  }
+  batchConfirm.value = { kind: "delete", loading: false };
+}
+
+async function confirmBatchAction() {
+  const kind = batchConfirm.value.kind;
+  if (!kind) return;
+  batchConfirm.value.loading = true;
+  try {
+    if (kind === "delete") await runBatchDelete();
+    else await runBatchSetRole(kind === "to-admin" ? "admin" : "user");
+  } finally {
+    batchConfirm.value = { kind: null, loading: false };
+  }
+}
+
+async function runBatchSetRole(role: "admin" | "user") {
+  const targets = actionableSelected.value;
+  if (targets.length === 0) return;
+
+  batchApplying.value = true;
+  const failures: string[] = [];
+  try {
+    for (const row of targets) {
+      if (row.role === role) continue;
+      try {
+        await $fetch(`/api/users/${row.id}`, { method: "PATCH", body: { role } });
+      } catch {
+        failures.push(row.name || row.username || row.id);
+      }
+    }
+    const done = targets.length - failures.length;
+    if (done > 0) {
+      toast.success(`已${role === "admin" ? "设为管理员" : "设为普通用户"} ${done} 个用户`);
+      await refreshUsers();
+      notify("User");
+    }
+    if (failures.length > 0) {
+      toast.error(`${failures.length} 个用户操作失败：${failures.slice(0, 3).join("、")}`);
+    }
+    clearSelection();
+  } finally {
+    batchApplying.value = false;
+  }
+}
+
+async function runBatchDelete() {
+  const targets = actionableSelected.value;
+  if (targets.length === 0) return;
+
+  batchApplying.value = true;
+  const failures: string[] = [];
+  try {
+    for (const row of targets) {
+      try {
+        await $fetch(`/api/users/${row.id}`, { method: "DELETE" });
+      } catch {
+        failures.push(row.name || row.username || row.id);
+      }
+    }
+    const done = targets.length - failures.length;
+    if (done > 0) {
+      toast.success(`已删除 ${done} 个用户`);
+      await refreshUsers();
+      notify("User");
+    }
+    if (failures.length > 0) {
+      toast.error(`${failures.length} 个用户删除失败：${failures.slice(0, 3).join("、")}`);
+    }
+    clearSelection();
+  } finally {
+    batchApplying.value = false;
+  }
 }
 </script>

@@ -1,5 +1,12 @@
+
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap');
+
 @import "tailwindcss";
 @import "@nuxt/ui";
+@import "tw-animate-css";
+@import "shadcn-vue/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
 
 @theme {
   /* 三级层次：background（画布）→ surface（卡片）→ elevated（浮层） */
@@ -138,6 +145,11 @@ html.dark[data-accent="rose"] {
 @layer base {
   * {
     border-color: var(--color-border);
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+    @apply font-sans;
   }
 }
 
@@ -145,6 +157,21 @@ body {
   background-color: var(--color-background);
   color: var(--color-foreground);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+/*
+ * 输入框聚焦时只去掉「聚焦高亮」——即浏览器/Nuxt UI 在 :focus 时叠加的
+ * outline 与 focus ring（box-shadow 里的 ring），但保留元素本身的常驻边框。
+ * 不修改非聚焦态，所以输入框原来的边框不受影响。
+ */
+input:focus,
+input:focus-visible,
+textarea:focus,
+textarea:focus-visible,
+select:focus,
+select:focus-visible {
+  /* 只去掉聚焦时叠加的高亮外框；border / 常驻阴影一律不动，输入框原边框保持。 */
+  outline: none !important;
 }
 
 ::selection {
@@ -307,10 +334,74 @@ body {
 .delay-400 { animation-delay: 400ms; }
 .delay-500 { animation-delay: 500ms; }
 
+/*
+  卡片表面：给链接卡片一层极轻的顶部高光渐变。
+  作用是在纯色 bg-card 上制造"受光面"，hover 时配合阴影一起抬升，
+  比只改 border 颜色更有体积感。深色下高光收敛，避免发灰。
+*/
+.card-surface {
+  background-image: linear-gradient(180deg, color-mix(in oklab, white 45%, transparent), transparent 42%);
+}
+html.dark .card-surface {
+  background-image: linear-gradient(180deg, color-mix(in oklab, white 4%, transparent), transparent 42%);
+}
+
+/* 页面切换过渡（NuxtPage transition 用） */
+.page-enter-active,
+.page-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+.page-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-enter-active,
+  .page-leave-active {
+    transition: none;
+  }
+}
+
 /* 字体令牌：沿用旧站点命名（Space Grotesk 用于标题/数字），无外网字体时回退系统栈 */
 :root {
   --font-space-grotesk: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-geist-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --radius: 0.625rem;
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
 }
 
 /* Nuxt UI 语义变量桥接到旧令牌：迁移期两套组件共用同一套色板 */
@@ -329,4 +420,139 @@ body {
   --ui-border-muted: var(--color-border);
   --ui-border-accented: var(--color-input);
   --ui-radius: var(--radius);
+}
+
+@theme inline {
+  /*
+   * 字体栈：西文优先 Geist，中文明确回退到常见中文字体。
+   * 之前只有 'Geist Variable', sans-serif —— 中文字符在 Geist 无字形，
+   * 会掉到浏览器默认中文字体，与英文混排时中文明显偏大偏重。
+   * 这里显式列出中文 sans 字体，中英文观感统一。
+   */
+  --font-sans: 'Geist Variable', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC",
+    "WenQuanYi Micro Hei", sans-serif;
+  --font-heading: var(--font-sans);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
+
+/* ============================================================
+   全局徽标（UBadge）统一观感
+   ------------------------------------------------------------
+   Nuxt UI 4 的 badge 通过 --ui-badge-* 变量控制尺寸/圆角/字重。
+   这里统一：更小字号、500 字重、紧凑内边距、胶囊圆角，
+   并给 subtle 变体加一圈细边框，避免「软塌塌、看不清」。
+   ============================================================ */
+:root {
+  --ui-badge-font-size: 0.6875rem; /* 11px */
+  --ui-badge-font-weight: 500;
+  --ui-badge-radius: 9999px;
+  --ui-badge-padding-x: 0.5rem;
+  --ui-badge-padding-y: 0.125rem;
+  --ui-badge-gap: 0.25rem;
+}
+
+/* subtle 变体：加细边框 + 略微加深底色，提升可读性与精致度 */
+.badge {
+  letter-spacing: 0.01em;
+}
+
+/* ------------------------------------------------------------
+   首页卡片/列表视图切换：整块交叉淡入淡出 + 轻微缩放
+   （不用逐卡 FLIP，避免列表↔卡片大规模尺寸变化时快照叠加糊成一团）
+   ------------------------------------------------------------ */
+::view-transition-group(links-grid) {
+  animation-duration: 240ms;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+/* 旧视图：淡出并略微缩小 */
+::view-transition-old(links-grid) {
+  animation: 200ms cubic-bezier(0.32, 0.72, 0, 1) both vt-fade-out;
+}
+/* 新视图：淡入并从略小放大到正常 */
+::view-transition-new(links-grid) {
+  animation: 240ms cubic-bezier(0.32, 0.72, 0, 1) both vt-fade-in;
+}
+@keyframes vt-fade-out {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@keyframes vt-fade-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
 }

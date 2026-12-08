@@ -5,6 +5,7 @@ import { requireSession } from "~~/server/utils/session";
 import { incrementTableVersion } from "~~/server/utils/queries";
 import { deleteUserAuthCache } from "~~/server/utils/user-cache";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { users } from "~~/server/database/schema";
 
 export default defineApiHandler(async (event) => {
@@ -68,6 +69,17 @@ export default defineApiHandler(async (event) => {
         createdAt: users.createdAt,
       });
     await incrementTableVersion("User", tx);
+    await recordAudit(tx, event, {
+      operator: session.user,
+      action: "account.update",
+      entityType: "Account",
+      entityId: session.user.id,
+      entityLabel: result?.name ?? session.user.name ?? session.user.id,
+      details: {
+        changed: Object.keys(updateData).filter((k) => k !== "password"),
+        passwordChanged: updateData.password !== undefined,
+      },
+    });
     return result;
   });
 

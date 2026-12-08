@@ -1,5 +1,5 @@
 <template>
-  <UModal v-model:open="openModel" :title="title">
+  <MorphModal v-model:open="openModel" :title="title">
     <template #body>
       <div class="space-y-3 text-sm">
         <div class="text-muted-foreground">
@@ -31,7 +31,7 @@
         </UButton>
       </div>
     </template>
-  </UModal>
+  </MorphModal>
 </template>
 
 <script setup lang="ts">

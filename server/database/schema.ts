@@ -193,3 +193,45 @@ export const links = pgTable(
       .onUpdate("cascade"),
   ],
 );
+
+/**
+ * 操作审计日志表（AuditLog）
+ *
+ * 目的：记录「谁、在什么时候、对什么实体做了什么操作、关键参数是什么」，用于操作后排查。
+ * 设计要点：
+ * - 不建外键：审计日志必须在业务实体删除后依然留存（用户/链接删了，日志也不能跟着级联消失）
+ * - operatorId / targetUserId 只是快照字符串，无引用约束
+ * - details 存 JSON 字符串（关键字段与前后快照），前端按需展示
+ * - createdAt 由 DB 默认 now()，仅追加，不更新
+ */
+export const auditLogs = pgTable(
+  "AuditLog",
+  {
+    id: text("id").primaryKey().$defaultFn(newId),
+    /** 操作人 id（快照，不建外键） */
+    operatorId: text("operatorId"),
+    /** 操作人名称快照，便于操作人账号已删除后仍可读 */
+    operatorName: text("operatorName"),
+    /** 操作类型：login / logout / link.* / category.* / user.* / account.* / import / export ... */
+    action: text("action").notNull(),
+    /** 实体类型：Link / Category / User / Account / Auth */
+    entityType: text("entityType").notNull(),
+    /** 实体 id（快照，不建外键） */
+    entityId: text("entityId"),
+    /** 实体可读标签快照（如链接标题、用户名），便于快照后展示 */
+    entityLabel: text("entityLabel"),
+    /** 关键参数 / 前后快照，JSON 字符串 */
+    details: text("details"),
+    /** 请求 IP（尽力获取，可能为空） */
+    ip: text("ip"),
+    /** User-Agent（尽力获取） */
+    userAgent: text("userAgent"),
+    createdAt: timestamp("createdAt", { precision: 3, mode: "date" }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("AuditLog_createdAt_idx").on(t.createdAt),
+    index("AuditLog_operatorId_idx").on(t.operatorId),
+    index("AuditLog_entityType_idx").on(t.entityType),
+    index("AuditLog_action_idx").on(t.action),
+  ],
+);

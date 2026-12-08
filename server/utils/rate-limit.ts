@@ -70,11 +70,42 @@ export async function isRateLimited(
   return bucket.count > limit;
 }
 
-/** 获取客户端 IP：优先 X-Forwarded-For 首段，回退 X-Real-IP */
+/**
+ * 获取真实客户端 IP。
+ *
+ * 部署在 Vercel / Cloudflare 等带代理/CDN 的环境时，`req.socket.remoteAddress`
+ * 拿到的多是边缘节点/代理 IP，真实客户端在代理注入的请求头里。按可信度优先级取：
+ *
+ * 1. `cf-connecting-ip` —— Cloudflare 专属，CF 会强制覆盖为真实客户端，客户端无法伪造。
+ * 2. `x-vercel-forwarded-for` / `x-real-ip` —— Vercel 边缘 / 常见 Nginx 注入的真实 IP。
+ * 3. `x-forwarded-for` 首段 —— 最左即原始客户端，但可能被客户端伪造（仅在前几项都缺失时兜底）。
+ * 4. 均缺失 → "unknown"。
+ *
+ * 说明：审计场景要的是「真实操作客户端」，故优先使用平台专属且不可伪造的头；
+ * 若链路存在自建反代且信任不完整，应确保最外层代理用覆盖而非追加写入上述头。
+ */
 export function getClientIp(event: H3Event): string {
-  const fwd = getHeader(event, "x-forwarded-for");
-  if (fwd) return fwd.split(",")[0]?.trim() || "unknown";
-  return getHeader(event, "x-real-ip") || "unknown";
+  const pick = (name: string): string => {
+    const v = getHeader(event, name);
+    return v ? (v.split(",")[0] ?? "").trim() : "";
+  };
+
+  // 1. Cloudflare 真实客户端（不可伪造）
+  const cf = pick("cf-connecting-ip");
+  if (cf) return cf;
+
+  // 2. Vercel 边缘 / 常见反代注入
+  const vercel = pick("x-vercel-forwarded-for");
+  if (vercel) return vercel;
+
+  const realIp = pick("x-real-ip");
+  if (realIp) return realIp;
+
+  // 3. X-Forwarded-For 首段兜底（最左=客户端，但可被伪造，仅兜底）
+  const fwd = pick("x-forwarded-for");
+  if (fwd) return fwd;
+
+  return "unknown";
 }
 
 /** 清空全部限流记录（测试/调试用） */

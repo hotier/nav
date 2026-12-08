@@ -5,6 +5,7 @@ import { updateCategorySchema } from "~~/server/utils/validators";
 import { incrementTableVersion } from "~~/server/utils/queries";
 import { assertCanManageCategory } from "~~/server/utils/permissions";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { categories } from "~~/server/database/schema";
 
 export default defineApiHandler(async (event) => {
@@ -72,6 +73,18 @@ export default defineApiHandler(async (event) => {
       .where(eq(categories.id, id))
       .returning();
     await incrementTableVersion("Category", tx);
+    await recordAudit(tx, event, {
+      operator: session.user,
+      action: "category.update",
+      entityType: "Category",
+      entityId: id,
+      entityLabel: updated.name,
+      details: {
+        changed: Object.keys(updateData),
+        before: { name: existing.name, isPublic: existing.isPublic, isHidden: existing.isHidden },
+        after: { name: updated.name, isPublic: updated.isPublic, isHidden: updated.isHidden },
+      },
+    });
     return updated;
   });
 });

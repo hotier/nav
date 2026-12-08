@@ -5,6 +5,7 @@ import { adminOnly } from "~~/server/utils/permissions";
 import { incrementTableVersion } from "~~/server/utils/queries";
 import { deleteUserAuthCache } from "~~/server/utils/user-cache";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { users } from "~~/server/database/schema";
 
 /** 删除用户（仅管理员） */
@@ -17,7 +18,7 @@ export default defineApiHandler(async (event) => {
 
   const db = getDb();
   const [user] = await db
-    .select({ id: users.id, role: users.role, isSystemAdmin: users.isSystemAdmin })
+    .select({ id: users.id, name: users.name, username: users.username, email: users.email, role: users.role, isSystemAdmin: users.isSystemAdmin })
     .from(users)
     .where(eq(users.id, id))
     .limit(1);
@@ -40,6 +41,14 @@ export default defineApiHandler(async (event) => {
   await getDbPool().transaction(async (tx) => {
     await tx.delete(users).where(eq(users.id, id));
     await incrementTableVersion("User", tx);
+    await recordAudit(tx, event, {
+      operator: session.user,
+      action: "user.delete",
+      entityType: "User",
+      entityId: id,
+      entityLabel: user.username ?? user.email ?? id,
+      details: { username: user.username, email: user.email, role: user.role },
+    });
   });
 
   // 清除认证缓存：该用户旧 token 立即失效，无需等 Redis TTL

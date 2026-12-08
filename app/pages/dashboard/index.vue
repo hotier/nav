@@ -7,8 +7,13 @@
       </p>
     </div>
 
-    <div v-if="pending" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      <USkeleton v-for="i in 4" :key="i" class="h-36 rounded-2xl" />
+    <!-- 首次加载（还没有数据）显示骨架；有数据后重新取数保留卡片，仅数字更新 -->
+    <div v-if="showSkeleton" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-busy="true">
+      <div
+        v-for="i in 4"
+        :key="i"
+        class="h-36 animate-pulse rounded-2xl border border-border bg-muted"
+      />
     </div>
 
     <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -21,7 +26,7 @@
           <span class="flex h-10 w-10 items-center justify-center rounded-xl" :class="card.iconClass">
             <UIcon :name="card.icon" class="h-5 w-5" />
           </span>
-          <UBadge variant="subtle" :color="card.color" size="sm">{{ card.tag }}</UBadge>
+          <StatusBadge :color="card.badgeColor">{{ card.tag }}</StatusBadge>
         </div>
         <div class="text-2xl font-bold tabular-nums tracking-tight font-display">
           {{ card.value }}
@@ -90,7 +95,7 @@ const { data: sessionData } = useQuery({
 });
 const user = computed(() => sessionData.value?.user ?? null);
 
-const { data: stats, status } = useQuery({
+const { data: stats } = useQuery({
   key: qk.stats(),
   query: () =>
     withFallback(requestFetch<DashboardStats>("/api/dashboard/stats"), {
@@ -100,7 +105,12 @@ const { data: stats, status } = useQuery({
       privateLinks: 0,
     }),
 });
-const pending = computed(() => status.value === "pending");
+
+/**
+ * 骨架显示条件：还没有任何数据时（首次加载 / 数据未到）。
+ * 一旦有过数据，后续重新取数保留卡片，仅数字更新，避免整块闪烁。
+ */
+const showSkeleton = computed(() => !stats.value);
 
 const cards = computed(() => {
   const data = stats.value ?? { totalLinks: 0, totalCategories: 0, publicLinks: 0, privateLinks: 0 };
@@ -112,6 +122,7 @@ const cards = computed(() => {
       icon: "i-lucide-link-2",
       color: "primary" as const,
       iconClass: "bg-primary/10 text-primary",
+      badgeColor: "primary" as const,
       hint: `公开 ${data.publicLinks} · 私有 ${data.privateLinks}`,
     },
     {
@@ -119,8 +130,9 @@ const cards = computed(() => {
       value: data.totalCategories,
       tag: "分类",
       icon: "i-lucide-folder",
-      color: "secondary" as const,
+      color: "primary" as const,
       iconClass: "bg-violet-500/10 text-violet-500",
+      badgeColor: "violet" as const,
       hint: "有序管理你的书签",
     },
     {
@@ -130,6 +142,7 @@ const cards = computed(() => {
       icon: "i-lucide-globe",
       color: "success" as const,
       iconClass: "bg-success/10 text-success",
+      badgeColor: "success" as const,
       hint: "所有人可见",
     },
     {
@@ -139,6 +152,7 @@ const cards = computed(() => {
       icon: "i-lucide-lock",
       color: "warning" as const,
       iconClass: "bg-warning/10 text-warning",
+      badgeColor: "warning" as const,
       hint: "仅自己可见",
     },
   ];

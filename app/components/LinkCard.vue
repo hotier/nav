@@ -1,8 +1,9 @@
 <template>
   <div
+    ref="cardEl"
     :class="compact
       ? 'group bg-card rounded-xl border border-border px-3 py-2 hover:border-primary/40 hover:bg-muted/30 transition-colors'
-      : 'h-full group bg-card rounded-2xl border border-border p-3 sm:p-4 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md hover:shadow-primary/5 transition-all duration-200'"
+      : 'card-surface flex h-full flex-col group bg-card rounded-2xl border border-border p-3 sm:p-4 transition-[transform,box-shadow,border-color] duration-200 hover:-translate-y-1 hover:border-primary/40 hover:shadow-lg hover:shadow-primary/10'"
     @click="handleCardClick"
     @contextmenu.prevent="openContextMenu"
   >
@@ -61,7 +62,7 @@
       </div>
     </template>
 
-    <div v-else class="flex items-start gap-2.5 sm:gap-3">
+    <div v-else class="flex flex-1 w-full items-start gap-2.5 sm:gap-3">
       <div
         v-if="draggable"
         class="drag-handle flex-shrink-0 cursor-grab active:cursor-grabbing p-1 -ml-1 hover:bg-muted rounded-lg transition-colors"
@@ -88,7 +89,7 @@
         </div>
       </div>
 
-      <div class="flex-1 min-w-0">
+      <div class="flex-1 min-w-0 flex flex-col">
         <div class="flex items-center gap-2 mb-1">
           <span class="font-semibold text-sm sm:text-base text-foreground truncate select-text cursor-text" :title="link.title">
             <template v-for="(part, i) in highlightParts(link.title, searchQuery)" :key="i">
@@ -160,7 +161,7 @@
         <template v-if="isAdmin">
           <div class="my-1 h-px bg-border" />
           <button type="button" class="menu-item" @click="run(openEdit)">
-            <UIcon name="i-lucide-pencil" class="h-4 w-4" />编辑链接
+            <UIcon name="i-lucide-square-pen" class="h-4 w-4" />编辑链接
           </button>
           <button type="button" class="menu-item" @click="run(() => emit('update', link.id, { isPinned: !link.isPinned }))">
             <UIcon name="i-lucide-pin" class="h-4 w-4" />{{ link.isPinned ? "取消置顶" : "置顶" }}
@@ -175,17 +176,17 @@
   </Teleport>
 
   <!-- 二维码 -->
-  <UModal v-model:open="showQr" :title="link.title" class="max-w-xs">
+  <MorphModal v-model:open="showQr" :title="link.title" :trigger="cardEl ?? undefined" :ui="{ content: 'max-w-xs' }">
     <template #body>
       <div class="flex justify-center p-4 bg-card rounded-lg">
         <QrcodeVue :value="link.url" :size="180" level="M" />
       </div>
       <p class="text-center text-xs text-muted-foreground break-all px-2 mt-2">{{ link.url }}</p>
     </template>
-  </UModal>
+  </MorphModal>
 
   <!-- 编辑 -->
-  <UModal v-model:open="editing" title="编辑链接" :ui="{ content: 'max-w-2xl' }">
+  <MorphModal v-model:open="editing" title="编辑链接" :trigger="cardEl ?? undefined" :ui="{ content: 'max-w-2xl' }">
     <template #body>
       <LinkForm
         :initial-data="{
@@ -205,7 +206,7 @@
         @cancel="editing = false"
       />
     </template>
-  </UModal>
+  </MorphModal>
 </template>
 
 <script setup lang="ts">
@@ -214,6 +215,8 @@ import QrcodeVue from "qrcode.vue";
 import type { Link as LinkType, Category, LinkFormData } from "~~/shared/types";
 
 const toast = useAppToast();
+/** 记录最近使用的链接，Ctrl+K 面板按此排序 */
+const { record: recordRecent } = useRecentLinks();
 
 const props = withDefaults(
   defineProps<{
@@ -236,6 +239,8 @@ const menu = reactive({ open: false, x: 0, y: 0 });
 const showQr = ref(false);
 const editing = ref(false);
 const faviconBroken = ref(false);
+/** 卡片根元素：右键菜单触发的弹窗以卡片本身作为 morph 起点 */
+const cardEl = ref<HTMLElement | null>(null);
 
 const initial = computed(() => {
   const source = props.link.title || props.link.url;
@@ -291,11 +296,15 @@ async function copyMarkdown() {
 }
 
 function openLink() {
+  // 记录「最近使用」，供命令面板的链接组按使用频次排序
+  recordRecent(props.link.id);
   window.open(props.link.url, "_blank", "noopener,noreferrer");
 }
 
 function openAltLink() {
-  if (props.link.altUrl) window.open(props.link.altUrl, "_blank", "noopener,noreferrer");
+  if (!props.link.altUrl) return;
+  recordRecent(props.link.id);
+  window.open(props.link.altUrl, "_blank", "noopener,noreferrer");
 }
 
 function handleCardClick() {

@@ -3,6 +3,7 @@ import { getDb, getDbPool } from "~~/server/utils/db";
 import { requireSession } from "~~/server/utils/session";
 import { incrementTableVersion } from "~~/server/utils/queries";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { categories, links } from "~~/server/database/schema";
 
 export default defineApiHandler(async (event) => {
@@ -14,6 +15,8 @@ export default defineApiHandler(async (event) => {
   const [existing] = await getDb()
     .select({
       id: links.id,
+      title: links.title,
+      url: links.url,
       userId: links.userId,
       isPrivate: links.isPrivate,
       isHidden: links.isHidden,
@@ -39,6 +42,19 @@ export default defineApiHandler(async (event) => {
   await getDbPool().transaction(async (tx) => {
     await tx.delete(links).where(eq(links.id, id));
     await incrementTableVersion("Link", tx);
+    await recordAudit(tx, event, {
+      operator: session.user,
+      action: "link.delete",
+      entityType: "Link",
+      entityId: id,
+      entityLabel: existing.title,
+      details: {
+        title: existing.title,
+        url: existing.url,
+        categoryId: existing.categoryId,
+        deletedOthers: !isOwner && isAdmin,
+      },
+    });
   });
 
   return { success: true };

@@ -7,6 +7,7 @@ import { assertCanAddLinkToCategory } from "~~/server/utils/permissions";
 import { cleanUrl, linkUrlKey } from "~~/server/utils/recognize-url";
 import { probeImageUrl } from "~~/server/utils/probe-image";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { categories, links } from "~~/server/database/schema";
 
 export default defineApiHandler(async (event) => {
@@ -70,6 +71,19 @@ export default defineApiHandler(async (event) => {
         })
         .returning();
       await incrementTableVersion("Link", tx);
+      await recordAudit(tx, event, {
+        operator: session.user,
+        action: "link.create",
+        entityType: "Link",
+        entityId: created.id,
+        entityLabel: created.title,
+        details: {
+          title: created.title,
+          url: created.url,
+          categoryId: created.categoryId,
+          isPrivate: created.isPrivate,
+        },
+      });
       return created;
     });
 

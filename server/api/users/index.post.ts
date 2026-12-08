@@ -5,6 +5,7 @@ import { requireSession } from "~~/server/utils/session";
 import { adminOnly } from "~~/server/utils/permissions";
 import { incrementTableVersion } from "~~/server/utils/queries";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { users } from "~~/server/database/schema";
 
 // GitHub username validation pattern
@@ -108,6 +109,14 @@ export default defineApiHandler(async (event) => {
         createdAt: users.createdAt,
       });
     await incrementTableVersion("User", tx);
+    await recordAudit(tx, event, {
+      operator: session.user,
+      action: "user.create",
+      entityType: "User",
+      entityId: created.id,
+      entityLabel: created.username ?? created.email,
+      details: { username: created.username, email: created.email, role: created.role },
+    });
     return created;
   });
 

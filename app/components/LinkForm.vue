@@ -23,10 +23,10 @@
       <div class="flex gap-2">
         <UInput
           v-model="url"
-          type="url"
-          placeholder="https://example.com"
+          type="text"
+          placeholder="输入域名自动补全，如 example.com"
           class="flex-1"
-          @blur="url = cleanUrl(url)"
+          @blur="handleUrlBlur"
         />
         <UButton
           type="button"
@@ -109,7 +109,13 @@
     -->
     <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
       <UFormField label="分类" required class="min-w-0 flex-1">
-        <USelect v-model="categoryId" :items="categoryItems" placeholder="选择分类" class="w-full" />
+        <USelect
+          v-model="categoryId"
+          :items="categoryItems"
+          :leading-icon="selectedCategoryIcon"
+          placeholder="选择分类"
+          class="w-full"
+        />
       </UFormField>
 
       <div class="flex shrink-0 items-center gap-2">
@@ -177,7 +183,7 @@ const toast = useAppToast();
 const props = withDefaults(
   defineProps<{
     initialData?: Partial<LinkFormData>;
-    categories: Array<Pick<Category, "id" | "name">>;
+    categories: Array<Pick<Category, "id" | "name" | "icon">>;
     isSubmitting?: boolean;
     submitLabel?: string;
     isEdit?: boolean;
@@ -218,7 +224,24 @@ const isPublic = computed({
 const isRecognizing = ref(false);
 const faviconBroken = ref(false);
 
-const categoryItems = computed(() => props.categories.map((c) => ({ label: c.name, value: c.id })));
+const categoryItems = computed(() =>
+  props.categories.map((c) => ({
+    label: c.name,
+    value: c.id,
+    icon: categoryIconName(c.icon),
+  })),
+);
+
+/**
+ * 当前选中分类的图标。
+ *
+ * USelect 的触发器只渲染 `leading-icon`，下拉项里的 `icon` 仅在选择列表内生效，
+ * 所以收起状态下要单独把选中项的图标喂给 `leading-icon`。
+ */
+const selectedCategoryIcon = computed(() => {
+  const current = categoryItems.value.find((item) => item.value === categoryId.value);
+  return current?.icon;
+});
 
 /** 图标预览：外部 URL 走服务端代理（与列表页同口径），本地路径直连 */
 const faviconPreview = computed(() => {
@@ -294,8 +317,24 @@ async function handleSubmit() {
   }
 }
 
-async function handleRecognize() {
-  url.value = cleanUrl(url.value);
+/**
+ * URL 输入框失焦：自动补全协议（裸域名 → https://域名）。
+ * 若刚才是一个裸域名（用户直接输了 example.com），补全后自动触发识别，
+ * 省去再点「识别」按钮。已有协议/已识别过的正常 URL 只清理不触发。
+ */
+async function handleUrlBlur() {
+  const raw = url.value.trim();
+  if (!raw) return;
+  const wasBare = isBareDomain(raw);
+  const cleaned = cleanUrl(raw);
+  url.value = cleaned;
+  // 裸域名补全后自动识别（编辑态不自动抓取，避免打扰）
+  if (wasBare && !props.isEdit && !isRecognizing.value && cleaned) {
+    await handleRecognize();
+  }
+}
+
+async function handleRecognize() {  url.value = cleanUrl(url.value);
   if (!url.value) {
     toast.error("请先填写 URL");
     return;

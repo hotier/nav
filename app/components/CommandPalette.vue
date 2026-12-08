@@ -1,24 +1,54 @@
 <template>
-  <UModal v-model:open="open" :ui="{ content: 'max-w-xl p-0 overflow-hidden' }">
+  <MorphModal v-model:open="open" :ui="{ content: 'max-w-xl p-0 overflow-hidden' }">
     <template #content>
       <UCommandPalette
+        v-model:search-term="cmdQuery"
         :groups="groups"
         :close="false"
-        placeholder="搜索链接、分类或页面…"
-      />
+        placeholder="搜索链接或页面…"
+        :fuse="{ fuseOptions: { keys: ['label', 'description', 'keywords'] } }"
+        :ui="{
+          viewport: 'p-1.5',
+          group: 'p-1',
+          label: 'px-2.5 pt-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70',
+          item: 'gap-3 px-2.5 py-2.5 rounded-lg',
+          itemLabel: 'font-medium',
+          itemDescription: 'text-xs text-muted-foreground/80',
+        }"
+      >
+        <template #item-trailing="{ item }">
+          <UIcon
+            v-if="item.onSelect"
+            name="i-lucide-arrow-up-right"
+            class="size-3.5 text-muted-foreground/50 group-data-[highlighted]:text-primary"
+          />
+        </template>
+      </UCommandPalette>
     </template>
-  </UModal>
+  </MorphModal>
 </template>
 
 <script setup lang="ts">
 import type { CommandPaletteGroup, CommandPaletteItem } from "@nuxt/ui";
 import type { Category, Link as LinkType, SessionUser } from "~~/shared/types";
 
+/**
+ * 命令面板（Ctrl+K）。
+ *
+ * 只保留两组，与侧栏搜索框的职责清晰分开：
+ *   - 链接：快速打开某个书签
+ *   - 前往：跳转到页面
+ *
+ * 分类跳转已由侧栏导航与首页 ?sort= 筛选覆盖，
+ * 主题切换已由账号菜单覆盖，故不再重复列出。
+ */
 const open = useState("command-palette-open", () => false);
+/** 面板输入框绑定值：空→只显示最近3条；非空→全量搜索 */
+const cmdQuery = ref("");
 const requestFetch = useRequestFetch();
 const router = useRouter();
-const colorMode = useColorMode();
-const { cycle: cycleTheme } = useTheme();
+/** 最近使用的链接（localStorage），决定「最近使用」组的排序 */
+const { record: recordRecent, pickRecent } = useRecentLinks();
 
 const { data: nav } = useQuery({
   key: qk.nav(),
@@ -55,65 +85,36 @@ function go(to: string) {
   router.push(to);
 }
 
-/** 扁平化分类（含子分类），供命令面板按分类跳转 */
-const flatCategories = computed(() => {
-  const out: Array<{ id: string; name: string; slug: string | null; icon: string | null; depth: number }> = [];
-  for (const cat of nav.value?.categories ?? []) {
-    out.push({ id: cat.id, name: cat.name, slug: cat.slug, icon: cat.icon, depth: 0 });
-    for (const child of cat.children ?? []) {
-      out.push({ id: child.id, name: child.name, slug: child.slug, icon: child.icon, depth: 1 });
-    }
-  }
-  return out;
-});
-
 const groups = computed<CommandPaletteGroup[]>(() => {
   const user = nav.value?.user ?? null;
   const links = linkData.value?.data ?? [];
   const result: CommandPaletteGroup[] = [];
 
-  // 快捷操作：不依赖数据，永远可用
-  const actions: CommandPaletteItem[] = [
-    {
-      label: "切换主题（浅色 / 深色 / 跟随系统）",
-      icon: "i-lucide-sun-moon",
-      onSelect: () => {
-        close();
-        cycleTheme();
-      },
-    },
-    {
-      label: `当前主题：${colorMode.value === "dark" ? "深色" : colorMode.value === "light" ? "浅色" : "跟随系统"}`,
-      icon: "i-lucide-palette",
-      onSelect: () => {
-        close();
-        go("/dashboard/settings");
-      },
-    },
-  ];
-
-  if (user) {
-    actions.push({
-      label: "新增链接",
-      icon: "i-lucide-plus",
-      onSelect: () => {
-        close();
-        go("/dashboard/links");
-      },
-    });
-  }
-
-  result.push({ id: "actions", label: "快捷操作", items: actions });
-
   if (links.length) {
+    // 默认只展示最近使用的 3 条；一旦输入搜索词，则在全量链接里搜（内置模糊过滤）
+    const searching = cmdQuery.value.trim().length > 0;
+    const recentIds = new Set(pickRecent(links, (l) => l.id).map((l) => l.id));
+    // 搜索态：最近使用置顶 + 其余全部；空闲态：只留最近 3 条
+    const displayLinks = searching
+      ? [...links.filter((l) => recentIds.has(l.id)), ...links.filter((l) => !recentIds.has(l.id))]
+      : links.filter((l) => recentIds.has(l.id));
+
     result.push({
       id: "links",
-      label: "链接",
-      items: links.map<CommandPaletteItem>((link) => ({
+      label: "最近使用",
+      items: displayLinks.map<CommandPaletteItem>((link) => ({
         label: link.title,
-        description: hostOf(link.url),
-        icon: "i-lucide-link-2",
+        // 副文本显示描述简介；无描述时回退域名
+        description: link.description || hostOf(link.url),
+        // 搜索隐藏字段：把简介+完整 URL 纳入匹配（不渲染，仅供 Fuse 检索）
+        keywords: [link.description, link.url].filter(Boolean).join(" "),
+        // 左侧图标：优先真实 favicon，缺失时回退通用链接图标
+        icon: link.favicon ? undefined : "i-lucide-link-2",
+        avatar: link.favicon
+          ? { src: link.favicon.startsWith("https://faviconsnap.com/") ? link.favicon : proxyImageUrl(link.favicon), alt: link.title }
+          : undefined,
         onSelect: () => {
+          recordRecent(link.id);
           close();
           window.open(link.url, "_blank", "noopener,noreferrer");
         },
@@ -121,38 +122,14 @@ const groups = computed<CommandPaletteGroup[]>(() => {
     });
   }
 
-  // 分类跳转：只列有 slug 的（无 slug 无法路由）
-  const catItems = flatCategories.value
-    .filter((c) => c.slug)
-    .map<CommandPaletteItem>((c) => ({
-      label: c.depth === 0 ? c.name : `↳ ${c.name}`,
-      description: "分类",
-      icon: "i-lucide-folder",
-      onSelect: () => go(`/category/${c.slug}`),
-    }));
-  if (catItems.length) {
-    result.push({ id: "categories", label: "分类", items: catItems });
-  }
-
-  const pages: CommandPaletteItem[] = [
-    { label: "首页", icon: "i-lucide-house", onSelect: () => go("/") },
-  ];
-
-  if (user) {
-    pages.push(
-      { label: "管理后台", icon: "i-lucide-layout-dashboard", onSelect: () => go("/dashboard") },
-      { label: "链接管理", icon: "i-lucide-link-2", onSelect: () => go("/dashboard/links") },
-      { label: "分类管理", icon: "i-lucide-folder-open", onSelect: () => go("/dashboard/categories") },
-      { label: "导入导出", icon: "i-lucide-file-up", onSelect: () => go("/dashboard/import-export") },
-      { label: "设置", icon: "i-lucide-settings-2", onSelect: () => go("/dashboard/settings") },
-      { label: "账户管理", icon: "i-lucide-user-round", onSelect: () => go("/dashboard/account") },
-    );
-    if (user.role === "admin") {
-      pages.push({ label: "用户管理", icon: "i-lucide-users", onSelect: () => go("/dashboard/users") });
-    }
-  } else {
-    pages.push({ label: "登录", icon: "i-lucide-log-in", onSelect: () => go("/login") });
-  }
+  // 前往：只保留三条最常用入口；未登录只给「登录」
+  const pages: CommandPaletteItem[] = user
+    ? [
+        { label: "管理后台", icon: "i-lucide-layout-dashboard", onSelect: () => go("/dashboard") },
+        { label: "链接管理", icon: "i-lucide-link-2", onSelect: () => go("/dashboard/links") },
+        { label: "分类管理", icon: "i-lucide-folder-open", onSelect: () => go("/dashboard/categories") },
+      ]
+    : [{ label: "登录", icon: "i-lucide-log-in", onSelect: () => go("/login") }];
 
   result.push({ id: "pages", label: "前往", items: pages });
   return result;

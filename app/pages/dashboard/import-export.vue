@@ -66,14 +66,61 @@
           </label>
 
           <UFormField label="导入到分类">
-            <USelect v-model="targetCategory" :items="targetItems" class="w-full" />
+            <USelect v-model="targetCategory" :items="targetItems" :leading-icon="targetCategoryIcon" class="w-full" />
             <p class="mt-1 text-xs text-muted-foreground">
               不选择时会使用你的第一个分类；没有分类时自动创建「默认分类」
             </p>
           </UFormField>
 
-          <div v-if="importResult" class="rounded-xl border px-3 py-2 text-sm" :class="importResult.error ? 'border-error/30 bg-error/5 text-error' : 'border-success/30 bg-success/5 text-success'">
-            {{ importResult.message }}
+          <div
+            v-if="importResult"
+            class="space-y-2 rounded-xl border px-3 py-2.5 text-sm"
+            :class="importResult.error ? 'border-error/30 bg-error/5 text-error' : 'border-success/30 bg-success/5 text-success'"
+          >
+            <div class="flex items-start gap-2">
+              <UIcon
+                :name="importResult.error ? 'i-lucide-circle-alert' : 'i-lucide-circle-check'"
+                class="mt-0.5 h-4 w-4 shrink-0"
+              />
+              <span>{{ importResult.message }}</span>
+            </div>
+
+            <!-- 冲突明细：按原因分组，默认折叠，避免一次导入几十条把页面撑长 -->
+            <div v-if="importResult.conflicts?.length" class="pt-1">
+              <button
+                type="button"
+                class="flex w-full items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-medium text-foreground/80 transition-colors hover:bg-foreground/5"
+                @click="conflictsOpen = !conflictsOpen"
+              >
+                <UIcon
+                  :name="conflictsOpen ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
+                  class="h-3.5 w-3.5 shrink-0"
+                />
+                查看被跳过的 {{ importResult.conflicts.length }} 个链接
+                <span class="font-normal text-muted-foreground">
+                  （已存在 {{ existingCount }} · 文件内重复 {{ duplicateCount }}）
+                </span>
+              </button>
+
+              <ul v-if="conflictsOpen" class="mt-1 max-h-52 space-y-1 overflow-y-auto pr-1">
+                <li
+                  v-for="(item, i) in importResult.conflicts"
+                  :key="`${item.url}-${i}`"
+                  class="flex items-start gap-2 rounded-lg bg-background/60 px-2 py-1.5 text-xs"
+                >
+                  <StatusBadge
+                    :color="item.reason === 'existing' ? 'neutral' : 'warning'"
+                    class="shrink-0"
+                  >
+                    {{ item.reason === "existing" ? "已存在" : "重复" }}
+                  </StatusBadge>
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate font-medium text-foreground" :title="item.title">{{ item.title }}</p>
+                    <p class="truncate text-muted-foreground" :title="item.url">{{ item.url }}</p>
+                  </div>
+                </li>
+              </ul>
+            </div>
           </div>
 
           <div class="flex justify-end gap-2 pt-1">
@@ -160,20 +207,47 @@ const { data: categoryData } = useQuery({
 
 const targetItems = computed(() => {
   const top = (categoryData.value ?? []).filter((category) => !category.parentId);
-  const options = [{ label: "自动选择（默认分类）", value: "auto" }];
+  const options = [{ label: "自动选择（默认分类）", value: "auto", icon: "i-lucide-wand-sparkles" }];
   for (const category of top) {
-    options.push({ label: category.name, value: category.id });
+    options.push({ label: category.name, value: category.id, icon: categoryIconName(category.icon) });
     for (const child of category.children ?? []) {
-      options.push({ label: `${category.name} / ${child.name}`, value: child.id });
+      options.push({
+        label: `${category.name} / ${child.name}`,
+        value: child.id,
+        icon: categoryIconName(child.icon),
+      });
     }
   }
   return options;
 });
 
 const targetCategory = ref("auto");
+/** 收起状态显示当前目标分类的图标 */
+const targetCategoryIcon = computed(
+  () => targetItems.value.find((item) => item.value === targetCategory.value)?.icon,
+);
 const file = ref<File | null>(null);
 const importing = ref(false);
-const importResult = ref<{ message: string; error?: boolean } | null>(null);
+
+interface ImportConflict {
+  title: string;
+  url: string;
+  reason: "existing" | "duplicate";
+}
+
+const importResult = ref<{
+  message: string;
+  error?: boolean;
+  conflicts?: ImportConflict[];
+} | null>(null);
+const conflictsOpen = ref(false);
+
+const existingCount = computed(
+  () => importResult.value?.conflicts?.filter((c) => c.reason === "existing").length ?? 0,
+);
+const duplicateCount = computed(
+  () => importResult.value?.conflicts?.filter((c) => c.reason === "duplicate").length ?? 0,
+);
 
 const MAX_SIZE = 8_000_000;
 
@@ -231,15 +305,18 @@ async function handleImport() {
     };
     if (targetCategory.value !== "auto") body.categoryId = targetCategory.value;
 
-    const result = await $fetch<{ imported: number; skipped: number; message: string }>(
-      "/api/import-export/import",
-      { method: "POST", body },
-    );
+    const result = await $fetch<{
+      imported: number;
+      skipped: number;
+      conflicts?: ImportConflict[];
+      message: string;
+    }>("/api/import-export/import", { method: "POST", body });
 
     const detail = result.skipped > 0
       ? `${result.message}，跳过 ${result.skipped} 个重复链接`
       : result.message;
-    importResult.value = { message: detail };
+    importResult.value = { message: detail, conflicts: result.conflicts ?? [] };
+    conflictsOpen.value = false;
     toast.success("导入完成");
 
     file.value = null;

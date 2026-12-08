@@ -5,6 +5,7 @@ import { incrementTableVersion } from "~~/server/utils/queries";
 import { getClientIp, isRateLimited } from "~~/server/utils/rate-limit";
 import { timingSafeEqual } from "~~/server/utils/crypto";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { users, verificationTokens } from "~~/server/database/schema";
 
 // GitHub username 规则
@@ -85,6 +86,14 @@ export default defineApiHandler(async (event) => {
       .returning({ id: users.id, username: users.username, name: users.name });
     await tx.delete(verificationTokens).where(eq(verificationTokens.identifier, email));
     await incrementTableVersion("User", tx);
+    await recordAudit(tx, event, {
+      operator: { id: created.id, name: created.name },
+      action: "register",
+      entityType: "Auth",
+      entityId: created.id,
+      entityLabel: created.username,
+      details: { username: created.username, email },
+    });
     return created;
   });
 

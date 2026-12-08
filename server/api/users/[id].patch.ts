@@ -6,6 +6,7 @@ import { adminOnly } from "~~/server/utils/permissions";
 import { incrementTableVersion } from "~~/server/utils/queries";
 import { deleteUserAuthCache } from "~~/server/utils/user-cache";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { links, users } from "~~/server/database/schema";
 
 /** 修改用户角色 / 管理员重置密码（仅管理员） */
@@ -87,6 +88,18 @@ export default defineApiHandler(async (event) => {
           createdAt: users.createdAt,
         });
       await incrementTableVersion("User", tx);
+      await recordAudit(tx, event, {
+        operator: session.user,
+        action: "user.update",
+        entityType: "User",
+        entityId: id,
+        entityLabel: result?.username ?? result?.email ?? id,
+        details: {
+          roleBefore: user.role,
+          roleAfter: nextRole ?? user.role,
+          passwordReset: hashedPassword !== undefined,
+        },
+      });
       return result;
     });
 

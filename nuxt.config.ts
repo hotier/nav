@@ -19,7 +19,14 @@ export default defineNuxtConfig({
         { name: "viewport", content: "width=device-width, initial-scale=1" },
         { name: "theme-color", content: "#0f172a" },
       ],
-      link: [{ rel: "icon", href: "/icon.svg" }],
+      link: [
+        // 位图 favicon 优先：浏览器对小尺寸 SVG 渐变渲染不稳，PNG/ICO 最忠实
+        { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon-32.png?v=3" },
+        { rel: "icon", type: "image/svg+xml", href: "/icon.svg?v=3" },
+        { rel: "shortcut icon", href: "/favicon.ico?v=3" },
+        { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png?v=3" },
+        { rel: "manifest", href: "/manifest.json" },
+      ],
       // color-mode 已注入首帧脚本；这里仅补齐「5 天过期回 system」并纠正 class
       script: [
         {
@@ -96,4 +103,22 @@ export default defineNuxtConfig({
     },
   },
   typescript: { strict: true },
+
+  // ── Vercel 部署优化 ───────────────────────────────────────────────
+  // 重要：本项目的 /api/nav、/api/links、/api/categories 等响应「随登录身份变化」，
+  // 且未设置 Vary: Cookie，因此 **不能** 给路由加边缘 swr/缓存（会把登录态数据
+  // 串给 anon）。个性化数据的缓存交由应用层「版本化键 + userId 隔离」的 swr 处理
+  // （server/utils/cache.ts），这里只做与身份无关的安全项。
+  nitro: {
+    preset: "vercel",
+  },
+
+  routeRules: {
+    // 管理后台：纯登录态 SPA，SSR 无意义且是冷启动放大器
+    "/dashboard/**": { ssr: false },
+
+    // 纯静态 / 与身份无关的公共资源才走边缘缓存
+    "/icon.svg": { headers: { "cache-control": "public, max-age=86400, immutable" } },
+    "/favicon.ico": { headers: { "cache-control": "public, max-age=86400, immutable" } },
+  },
 });

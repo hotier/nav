@@ -4,6 +4,7 @@ import { requireSession } from "~~/server/utils/session";
 import { incrementTableVersion } from "~~/server/utils/queries";
 import { assertCanManageCategory } from "~~/server/utils/permissions";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { categories, links } from "~~/server/database/schema";
 
 export default defineApiHandler(async (event) => {
@@ -14,6 +15,7 @@ export default defineApiHandler(async (event) => {
   const [existing] = await getDb()
     .select({
       id: categories.id,
+      name: categories.name,
       userId: categories.userId,
       isPublic: categories.isPublic,
       isHidden: categories.isHidden,
@@ -44,6 +46,14 @@ export default defineApiHandler(async (event) => {
 
     await tx.delete(categories).where(eq(categories.id, id));
     await incrementTableVersion("Category", tx);
+    await recordAudit(tx, event, {
+      operator: session.user,
+      action: "category.delete",
+      entityType: "Category",
+      entityId: id,
+      entityLabel: existing.name,
+      details: { name: existing.name, isPublic: existing.isPublic },
+    });
     return 0;
   });
 

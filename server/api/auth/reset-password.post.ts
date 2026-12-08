@@ -6,6 +6,7 @@ import { incrementTableVersion } from "~~/server/utils/queries";
 import { deleteUserAuthCache } from "~~/server/utils/user-cache";
 import { decodeBase64Url, hmacSha256Hex, timingSafeEqual } from "~~/server/utils/crypto";
 import { defineApiHandler, fail } from "~~/server/utils/api";
+import { recordAudit } from "~~/server/utils/audit";
 import { users } from "~~/server/database/schema";
 
 async function verifyResetToken(
@@ -55,6 +56,14 @@ export default defineApiHandler(async (event) => {
       .set({ password: hashedPassword, tokenVersion: sql`${users.tokenVersion} + 1` })
       .where(eq(users.id, user.id));
     await incrementTableVersion("User", tx);
+    await recordAudit(tx, event, {
+      operator: { id: user.id, name: null },
+      action: "password.reset",
+      entityType: "Auth",
+      entityId: user.id,
+      entityLabel: payload.account,
+      details: { via: "email_token" },
+    });
   });
   await deleteUserAuthCache(user.id);
 

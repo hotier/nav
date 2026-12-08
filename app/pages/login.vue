@@ -12,10 +12,8 @@
       <!-- 品牌区 -->
       <div class="text-center mb-8">
         <div class="relative inline-flex mb-5">
-          <div class="absolute inset-0 rounded-2xl bg-gradient-to-br from-sky-500 to-cyan-500 blur-2xl opacity-50" />
-          <div class="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 via-blue-500 to-cyan-500 shadow-2xl shadow-sky-500/30">
-            <UIcon name="i-lucide-compass" class="h-7 w-7 text-white" />
-          </div>
+          <div class="absolute inset-0 rounded-2xl bg-gradient-to-br from-primary to-cyan-500 blur-2xl opacity-50" />
+          <BrandLogo size="xl" class="relative shadow-2xl shadow-primary/30" />
         </div>
         <h1 class="login-title text-3xl font-bold tracking-tight bg-gradient-to-r from-slate-900 via-slate-700 to-slate-900 dark:from-white dark:via-slate-200 dark:to-white bg-clip-text text-transparent">
           OneNav
@@ -179,6 +177,7 @@ useHead({ title: "登录" });
 
 const toast = useAppToast();
 const { fetch: refreshUserSession } = useUserSession();
+const queryCache = useQueryCache();
 
 const route = useRoute();
 const callbackUrl = computed(() => {
@@ -276,8 +275,10 @@ async function handleSubmit() {
         body: { username: username.value, password: password.value },
       });
       toast.success("登录成功");
-      // 登录成功后立刻刷新客户端会话状态，避免跳转到需要 auth 的页面时中间态仍判定未登录
+      // 登录成功后：先刷新会话，再清空所有按身份隔离的查询缓存。
+      // 否则左下角账号信息（nav）、链接/分类等仍显示未登录或上一个账号的旧数据。
       await refreshUserSession();
+      await queryCache.invalidateQueries({ key: allUserRoots });
       await navigateTo(callbackUrl.value);
     } else {
       await $fetch("/api/auth/register", {

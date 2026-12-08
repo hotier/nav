@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-6">
+  <div class="flex h-[calc(100dvh-2.5rem)] flex-col gap-4 overflow-hidden">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div>
         <h1 class="text-2xl font-bold text-foreground font-display">分类管理</h1>
@@ -41,116 +41,84 @@
       </UButton>
     </div>
 
-    <div class="overflow-x-auto rounded-2xl border border-border bg-card">
-      <table class="w-full min-w-[640px] border-collapse text-left">
-        <thead class="bg-muted/50 text-xs font-medium text-muted-foreground">
-          <tr>
-            <!--
-              列宽策略与链接管理页一致：只有「分类」列吃剩余宽度，
-              其余列 w-px + whitespace-nowrap 收缩到内容宽度。
-            -->
-            <th class="w-full px-4 py-2.5">分类</th>
-            <th class="w-px whitespace-nowrap px-3 py-2.5 text-right">链接数</th>
-            <th v-if="isAdmin" class="hidden w-px whitespace-nowrap px-3 py-2.5 lg:table-cell">创建者</th>
-            <th class="w-px whitespace-nowrap px-3 py-2.5">可见性</th>
-            <th class="w-px whitespace-nowrap px-3 py-2.5 text-right">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="row in rows"
-            :key="row.id"
-            class="border-b border-border/60 transition-colors hover:bg-muted/40"
-          >
-            <td class="w-full min-w-0 px-4 py-3">
-              <div class="flex min-w-0 items-center gap-2" :class="row.depth === 1 ? 'pl-7' : ''">
-                <span
-                  v-if="row.depth === 1"
-                  class="h-3 w-3 shrink-0 rounded-bl border-b border-l border-border"
-                  aria-hidden="true"
-                />
-                <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-primary">
-                  <DynamicIcon :name="row.icon || 'Folder'" class-name="h-4 w-4" />
-                </span>
-                <div class="min-w-0">
-                  <div class="truncate text-sm font-medium text-foreground">{{ row.name }}</div>
-                  <div class="text-xs text-muted-foreground">
-                    {{ row.depth === 0 ? "顶级分类" : "子分类" }}
-                  </div>
-                </div>
-              </div>
-            </td>
-            <td class="w-px whitespace-nowrap px-3 py-3 text-right text-sm tabular-nums text-muted-foreground">
-              {{ row.linkCount }}
-            </td>
-            <td v-if="isAdmin" class="hidden w-px whitespace-nowrap px-3 py-3 text-xs text-muted-foreground lg:table-cell">
-              <span class="block max-w-[8rem] truncate">
-                {{ row.userId === currentUserId ? "我" : row.ownerName }}
-              </span>
-            </td>
-            <td class="w-px whitespace-nowrap px-3 py-3">
-              <div class="flex flex-wrap items-center gap-1">
-                <UBadge v-if="row.isHidden" color="error" variant="subtle" size="sm">已隐藏</UBadge>
-                <UBadge :color="row.isPublic ? 'success' : 'warning'" variant="subtle" size="sm">
-                  {{ row.isPublic ? "公开" : "私有" }}
-                </UBadge>
-              </div>
-            </td>
-            <td class="w-px whitespace-nowrap px-3 py-3 text-right">
-              <div class="flex items-center justify-end gap-0.5">
-                <UTooltip v-if="row.depth === 0 && canManage(row)" text="添加子分类">
-                  <UButton
-                    variant="ghost"
-                    color="neutral"
-                    size="xs"
-                    square
-                    icon="i-lucide-plus"
-                    aria-label="添加子分类"
-                    @click="openCreate(row.id)"
-                  />
-                </UTooltip>
-                <UTooltip v-if="canManage(row)" text="编辑">
-                  <UButton
-                    variant="ghost"
-                    color="neutral"
-                    size="xs"
-                    square
-                    icon="i-lucide-pencil"
-                    aria-label="编辑"
-                    @click="openEdit(row)"
-                  />
-                </UTooltip>
-                <UTooltip v-if="canManage(row)" text="删除">
-                  <UButton
-                    variant="ghost"
-                    color="error"
-                    size="xs"
-                    square
-                    icon="i-lucide-trash-2"
-                    aria-label="删除"
-                    @click="requestDelete(row)"
-                  />
-                </UTooltip>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div class="min-h-0 flex-1">
+    <DataTable
+      :columns="columns"
+      :data="rows"
+      row-key="id"
+      sticky-header
+      :loading="pending"
+      :loading-rows="6"
+      :min-width="640"
+      body-height="fill"
+      class="h-full"
+      empty-text="还没有分类"
+    >
+      <template #cell-name="{ row }">
+        <div class="flex min-w-0 items-center gap-2" :class="row.depth === 1 ? 'pl-7' : ''">
+          <span
+            v-if="row.depth === 1"
+            class="h-3 w-3 shrink-0 rounded-bl border-b border-l border-border"
+            aria-hidden="true"
+          />
+          <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-primary">
+            <DynamicIcon :name="row.icon || 'Folder'" class-name="h-4 w-4" />
+          </span>
+          <div class="min-w-0">
+            <div class="truncate text-sm font-medium text-foreground">{{ row.name }}</div>
+            <div class="text-xs text-muted-foreground">
+              {{ row.depth === 0 ? "顶级分类" : "子分类" }}
+            </div>
+          </div>
+        </div>
+      </template>
 
-      <!-- 加载态：骨架行，与最终表格行高一致，避免内容跳动 -->
-      <div v-if="pending" class="space-y-2 p-3">
-        <USkeleton v-for="i in 6" :key="i" class="h-11 w-full rounded-lg" />
-      </div>
-      <EmptyState
-        v-else-if="rows.length === 0"
-        compact
-        icon="i-lucide-folder-x"
-        :title="search || visibility !== 'all' ? '没有符合条件的分类' : '还没有分类'"
-        :description="search || visibility !== 'all' ? '调整筛选条件后重试' : '点击右上角「新增分类」开始整理书签'"
-      />
+      <template #cell-linkCount="{ row }">
+        <span class="text-sm tabular-nums text-muted-foreground">{{ row.linkCount }}</span>
+      </template>
+
+      <template #cell-owner="{ row }">
+        <div class="flex items-center gap-1.5">
+          <span class="block max-w-[8rem] truncate text-xs text-muted-foreground">{{ row.ownerName }}</span>
+          <StatusBadge v-if="row.userId === currentUserId" color="primary">我</StatusBadge>
+        </div>
+      </template>
+
+      <template #cell-visibility="{ row }">
+        <div class="flex flex-wrap items-center gap-1">
+          <StatusBadge v-if="row.isHidden" color="error">已隐藏</StatusBadge>
+          <StatusBadge :color="row.isPublic ? 'success' : 'warning'">
+            {{ row.isPublic ? "公开" : "私有" }}
+          </StatusBadge>
+        </div>
+      </template>
+
+      <template #cell-actions="{ row }">
+        <UDropdownMenu v-if="canManage(row)" :items="rowMenu(row)" :content="{ align: 'end' }">
+          <UButton
+            variant="ghost"
+            color="neutral"
+            size="xs"
+            square
+            icon="i-lucide-ellipsis"
+            aria-label="分类操作"
+          />
+        </UDropdownMenu>
+        <span v-else class="text-xs text-muted-foreground/60">—</span>
+      </template>
+
+      <template #empty>
+        <EmptyState
+          compact
+          icon="i-lucide-folder-x"
+          :title="search || visibility !== 'all' ? '没有符合条件的分类' : '还没有分类'"
+          :description="search || visibility !== 'all' ? '调整筛选条件后重试' : '点击右上角「新增分类」开始整理书签'"
+        />
+      </template>
+    </DataTable>
     </div>
 
-    <UModal
+    <MorphModal
       v-model:open="formOpen"
       :title="editing ? '编辑分类' : '新增分类'"
       :ui="{ content: 'max-w-lg' }"
@@ -169,6 +137,7 @@
             <USelect
               v-model="form.parentId"
               :items="parentItems"
+              :leading-icon="parentSelectedIcon"
               :disabled="parentLocked"
               class="w-full"
             />
@@ -202,7 +171,7 @@
           </div>
         </form>
       </template>
-    </UModal>
+    </MorphModal>
 
     <ConfirmDialog
       :open="deleteOpen"
@@ -218,7 +187,10 @@
 </template>
 
 <script setup lang="ts">
+import type { DropdownMenuItem } from "@nuxt/ui";
 import type { Category, SessionUser } from "~~/shared/types";
+import type { DataTableColumn } from "~/components/ui/data-table/types";
+import DataTable from "~/components/ui/data-table/DataTable.vue";
 
 definePageMeta({ middleware: "auth", layout: "dashboard" });
 
@@ -228,6 +200,15 @@ interface RowCategory extends Category {
   childCount: number;
   ownerName: string;
 }
+
+/** 表格列：操作列只保留一个「⋯」菜单 */
+const columns: DataTableColumn<RowCategory>[] = [
+  { id: "name", key: "name", header: "分类", width: "full", sortable: true },
+  { id: "linkCount", header: "链接数", width: "auto", align: "end" },
+  { id: "owner", header: "创建者", width: "auto", hideBelow: "lg" },
+  { id: "visibility", header: "可见性", width: "auto" },
+  { id: "actions", header: "操作", width: "auto", align: "end" },
+];
 
 const requestFetch = useRequestFetch();
 const toast = useAppToast();
@@ -307,7 +288,8 @@ const rows = computed<RowCategory[]>(() => {
         depth: 1,
         linkCount: child.links?.length ?? 0,
         childCount: 0,
-        ownerName: (category.user?.name || category.user?.username || "—"),
+        // 子分类有自己的创建者，不能沿用父分类的
+        ownerName: child.user?.name || child.user?.username || "—",
       });
     }
   }
@@ -334,8 +316,12 @@ const form = reactive({
 const parentItems = computed(() => {
   const options = topCategories.value
     .filter((category) => category.id !== editing.value?.id)
-    .map((category) => ({ label: category.name, value: category.id }));
-  return [{ label: "无（顶级分类）", value: "root" }, ...options];
+    .map((category) => ({
+      label: category.name,
+      value: category.id,
+      icon: categoryIconName(category.icon),
+    }));
+  return [{ label: "无（顶级分类）", value: "root", icon: "i-lucide-minus" }, ...options];
 });
 
 const parentLocked = computed(() => {
@@ -344,6 +330,11 @@ const parentLocked = computed(() => {
   if (target.depth === 1) return false;
   return (target.childCount ?? 0) > 0;
 });
+
+/** 收起状态显示当前上级分类的图标 */
+const parentSelectedIcon = computed(
+  () => parentItems.value.find((item) => item.value === form.parentId)?.icon,
+);
 
 function openCreate(parentId?: string) {
   editing.value = null;
@@ -440,5 +431,30 @@ async function confirmDelete() {
   } finally {
     deleting.value = false;
   }
+}
+
+/** 操作列菜单：添加子分类 / 编辑 / 删除（无权限时返回空） */
+function rowMenu(row: RowCategory): DropdownMenuItem[][] {
+  if (!canManage(row)) return [];
+
+  const items: DropdownMenuItem[][] = [];
+
+  if (row.depth === 0) {
+    items.push([
+      { label: "添加子分类", icon: "i-lucide-plus", onSelect: () => openCreate(row.id) },
+    ]);
+  }
+
+  items.push([
+    { label: "编辑", icon: "i-lucide-square-pen", onSelect: () => openEdit(row) },
+    {
+      label: "删除",
+      icon: "i-lucide-trash-2",
+      color: "error",
+      onSelect: () => requestDelete(row),
+    },
+  ]);
+
+  return items;
 }
 </script>

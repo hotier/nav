@@ -1,182 +1,109 @@
 <template>
-  <div class="min-h-screen flex flex-col bg-background transition-colors duration-300">
-    <!-- Header -->
-    <header class="sticky top-0 z-50 bg-background/80 backdrop-blur-2xl border-b border-border">
-      <div class="w-full px-6">
-        <div class="flex items-center justify-between h-16">
-          <div class="flex items-center">
-            <NuxtLink to="/" class="flex items-center gap-3">
-              <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-primary via-sky-500 to-cyan-500 flex items-center justify-center shadow-lg shadow-primary/20">
-                <span class="text-white font-bold text-xs font-display">ON</span>
-              </div>
-              <span class="font-bold text-lg text-foreground font-display">OneNav</span>
-            </NuxtLink>
-          </div>
+  <div class="min-h-screen bg-background transition-colors duration-300">
+    <!--
+      无顶栏布局：侧栏 + 内容。
+      搜索、视图切换、账号菜单都下沉到「侧栏底部」与「右下角环形菜单」，
+      页面顶部完全留给内容。
+    -->
+    <div class="flex min-h-screen">
+      <!-- 侧栏：桌面端固定 208px -->
+      <aside class="sticky top-0 hidden h-screen w-52 shrink-0 flex-col overflow-y-auto border-r border-border bg-card px-3 py-4 lg:flex">
+        <!-- 品牌 -->
+        <NuxtLink to="/" class="flex items-center gap-2.5 px-2 pb-4">
+          <BrandLogo size="md" class="shadow-md shadow-primary/20" />
+          <span class="truncate text-base font-bold text-foreground font-display">OneNav</span>
+        </NuxtLink>
 
-          <!-- Center - Search -->
-          <div class="hidden flex-1 px-4 sm:block">
-            <div class="mx-auto flex max-w-3xl items-center gap-2">
-              <UInput
-                ref="searchRef"
-                v-model="searchQuery"
-                icon="i-lucide-search"
-                placeholder="搜索书签… (按 / 快速聚焦)"
-                class="flex-1"
-                @keydown.enter="handleSearch"
-              >
-                <template #trailing>
-                  <UKbd size="sm" class="cursor-pointer" @click="paletteOpen = true">Ctrl K</UKbd>
-                </template>
-              </UInput>
+        <!-- 搜索框：输入即时过滤当前列表，回车走服务端全量搜索 -->
+        <div class="px-1">
+          <UInput
+            ref="searchRef"
+            v-model="searchQuery"
+            icon="i-lucide-search"
+            placeholder="搜索书签…"
+            class="w-full h-9 rounded-lg"
+            @keydown.enter="submitSearch"
+          >
+            <template #trailing>
+              <UKbd v-if="!searchQuery" size="sm">/</UKbd>
               <UButton
-                :disabled="!searchQuery.trim()"
-                icon="i-lucide-search"
-                class="shrink-0"
-                @click="handleSearch"
-              >
-                搜索
-              </UButton>
-            </div>
-            <!-- 模式提示：输入即时过滤当前列表，Enter 才走服务端全量搜索 -->
-            <p class="mx-auto mt-1 max-w-3xl px-1 text-[11px] text-muted-foreground">
-              <template v-if="searchQuery.trim()">即时过滤当前列表 · <UKbd size="sm">Enter</UKbd> 搜索全部</template>
-              <template v-else>输入即时过滤 · <UKbd size="sm">Enter</UKbd> 服务端全量搜索</template>
-            </p>
-          </div>
-
-          <!-- Right - Actions -->
-          <div class="flex items-center gap-3">
-            <ThemeSwitcher />
-
-            <UDropdownMenu v-if="user" :items="userMenuItems" :content="{ align: 'end' }">
-              <div :class="user.role === 'admin' ? 'admin-avatar-ring' : 'user-avatar-ring'">
-                <button type="button" class="flex items-center justify-center w-9 h-9 rounded-full overflow-hidden cursor-pointer shadow-lg hover:shadow-xl transition-all" title="用户菜单">
-                  <img v-if="user.image" :src="proxyImageUrl(user.image, 128)" alt="" class="h-full w-full object-cover" >
-                  <span v-else class="h-full w-full flex items-center justify-center bg-gradient-to-br from-primary to-sky-500 text-white font-medium text-sm">
-                    {{ (user.name || user.email || "U").charAt(0).toUpperCase() }}
-                  </span>
-                </button>
-                <span :class="user.role === 'admin' ? 'admin-avatar-badge' : 'user-avatar-badge'">
-                  {{ user.role === "admin" ? "管" : "普" }}
-                </span>
-              </div>
-            </UDropdownMenu>
-
-            <NuxtLink v-else to="/login" class="px-3.5 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium shadow-lg shadow-primary/25 hover:bg-primary/90 transition-colors">
-              登录
-            </NuxtLink>
-
-            <button
-              type="button"
-              class="lg:hidden inline-flex items-center justify-center h-9 w-9 rounded-xl text-muted-foreground hover:bg-muted"
-              @click="mobileMenuOpen = !mobileMenuOpen"
-            >
-              <UIcon v-if="mobileMenuOpen" name="i-lucide-x" class="h-5 w-5" />
-              <UIcon v-else name="i-lucide-menu" class="h-5 w-5" />
-            </button>
-          </div>
+                v-else
+                variant="link"
+                color="neutral"
+                size="xs"
+                icon="i-lucide-x"
+                square
+                aria-label="清空搜索"
+                :ui="{ base: 'p-0' }"
+                @click="searchQuery = ''"
+              />
+            </template>
+          </UInput>
         </div>
-      </div>
-    </header>
 
-    <div class="flex flex-1">
-      <!-- Sidebar：与后台侧栏同宽同密度（w-52 / 36px 行高），两侧切换时视觉连续 -->
-      <aside class="sticky top-16 hidden h-[calc(100vh-4rem)] w-52 shrink-0 overflow-y-auto border-r border-border bg-card px-3 py-4 lg:block">
-        <h3 class="px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground font-display">
-          分类导航
-        </h3>
+        <!-- 分类导航 -->
         <nav class="mt-2 space-y-0.5">
           <NavItem to="/" label="全部链接" icon="i-lucide-house" :active="isHome" />
           <div v-for="category in categories" :key="category.id">
             <NavItem
               v-if="category.slug"
-              :to="`/category/${category.slug}`"
+              :to="`/?sort=${category.slug}`"
               :label="category.name"
-              :icon="folderIcon"
-              :active="route.path === `/category/${category.slug}`"
+              :icon="categoryIconName(category.icon)"
+              :active="activeSlug === category.slug"
             />
             <div v-if="category.children?.length" class="ml-3 mt-0.5 space-y-0.5">
               <NavItem
                 v-for="child in category.children"
                 v-show="child.slug"
                 :key="child.id"
-                :to="`/category/${child.slug}`"
+                :to="`/?sort=${child.slug}`"
                 :label="child.name"
-                :icon="folderIcon"
-                :active="route.path === `/category/${child.slug}`"
+                :icon="categoryIconName(child.icon)"
+                :active="activeSlug === child.slug"
               />
             </div>
           </div>
         </nav>
+
+        <!-- 底部：账号菜单（游客与登录态 UI 一致，仅权限受限） -->
+        <div class="mt-auto border-t border-border/60 pt-3">
+          <AccountMenu :user="user" @sign-out="signOut" />
+        </div>
       </aside>
 
-      <!-- Main：留白与后台对齐（px-4 / sm:px-6 / lg:px-8），窄屏不再被 32px 挤掉内容宽度 -->
-      <main class="flex min-w-0 flex-1 flex-col px-4 pt-6 sm:px-6 lg:px-8 lg:pt-8">
+      <!-- 内容区：窄屏无侧栏，底部留出 FAB 空间 -->
+      <main class="flex min-w-0 flex-1 flex-col px-4 pb-28 pt-5 sm:px-6 lg:px-8 lg:pb-10 lg:pt-7">
+        <!-- 移动端品牌条（无侧栏时补一个身份锚点） -->
+        <div class="mb-4 flex items-center justify-between lg:hidden">
+          <NuxtLink to="/" class="flex items-center gap-2">
+            <BrandLogo size="sm" />
+            <span class="text-sm font-bold text-foreground font-display">OneNav</span>
+          </NuxtLink>
+          <div class="flex items-center gap-1.5">
+            <AccountMenu :user="user" @sign-out="signOut" />
+          </div>
+        </div>
+
         <div class="flex-1">
           <slot />
         </div>
-        <SiteFooter />
+
       </main>
     </div>
-
-    <!-- Mobile menu：统一用 USlideover（自带焦点陷阱、ESC 关闭、滚动锁） -->
-    <USlideover v-model:open="mobileMenuOpen" title="分类导航" side="right">
-      <template #body>
-        <nav class="space-y-1 text-sm">
-          <NuxtLink
-            to="/"
-            class="flex items-center gap-3 rounded-lg px-3 py-2.5 font-medium transition-colors"
-            :class="isHome ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'"
-            @click="mobileMenuOpen = false"
-          >
-            <UIcon name="i-lucide-house" class="h-4 w-4" />全部链接
-          </NuxtLink>
-          <template v-for="cat in categories" :key="cat.id">
-            <NuxtLink
-              v-if="cat.slug"
-              :to="`/category/${cat.slug}`"
-              class="flex items-center gap-3 rounded-lg px-3 py-2.5 font-medium transition-colors"
-              :class="route.path === `/category/${cat.slug}` ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'"
-              @click="mobileMenuOpen = false"
-            >
-              <DynamicIcon :name="cat.icon || 'Folder'" class-name="h-4 w-4" />{{ cat.name }}
-            </NuxtLink>
-            <NuxtLink
-              v-for="child in cat.children || []"
-              v-show="child.slug"
-              :key="child.id"
-              :to="`/category/${child.slug}`"
-              class="flex items-center gap-3 rounded-lg py-2.5 pl-9 pr-3 text-sm transition-colors"
-              :class="route.path === `/category/${child.slug}` ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'"
-              @click="mobileMenuOpen = false"
-            >
-              <DynamicIcon :name="child.icon || 'Folder'" class-name="h-4 w-4" />{{ child.name }}
-            </NuxtLink>
-          </template>
-          <div class="my-3 h-px bg-border" />
-          <NuxtLink
-            to="/dashboard"
-            class="flex items-center gap-3 rounded-lg px-3 py-2.5 font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            @click="mobileMenuOpen = false"
-          >
-            <UIcon name="i-lucide-layout-dashboard" class="h-4 w-4" />管理后台
-          </NuxtLink>
-        </nav>
-      </template>
-    </USlideover>
 
     <CommandPalette />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
 import type { Category, SessionUser } from "~~/shared/types";
 
 const route = useRoute();
 const router = useRouter();
 const requestFetch = useRequestFetch();
+const queryCache = useQueryCache();
+const { fetch: refreshUserSession } = useUserSession();
 
 const { data: nav } = useQuery({
   key: qk.nav(),
@@ -186,65 +113,51 @@ const { data: nav } = useQuery({
       { user: null, categories: [] },
     ),
 });
-const queryCache = useQueryCache();
 
 const user = computed(() => nav.value?.user ?? null);
 const categories = computed<Category[]>(() => nav.value?.categories ?? []);
-const isHome = computed(() => route.path === "/");
-const folderIcon = "i-lucide-folder";
+/** 当前分类筛选（/?sort=slug）；分类不单独占路由 */
+const activeSlug = computed(() => {
+  const raw = route.query.sort;
+  return typeof raw === "string" ? raw : "";
+});
+const isHome = computed(() => route.path === "/" && !activeSlug.value);
 
-const searchRef = ref<HTMLInputElement | null>(null);
-const searchQuery = ref(typeof route.query.q === "string" ? route.query.q : "");
-const mobileMenuOpen = ref(false);
-const paletteOpen = useState("command-palette-open", () => false);
-const { query: liveQuery } = useLiveSearch();
+/** 侧栏搜索框：与首页列表共享同一个 state，输入即时过滤 */
+const { query: searchQuery } = useLiveSearch();
 
-watch(searchQuery, (value) => (liveQuery.value = value));
-
-watch(
-  () => route.query.q,
-  (q) => {
-    if (typeof q === "string") searchQuery.value = q;
-  },
-);
-
-function handleSearch() {
-  const q = searchQuery.value.trim();
-  if (q) router.push(`/search?q=${encodeURIComponent(q)}`);
+/** 回车：走服务端全量搜索 */
+function submitSearch() {
+  const keyword = searchQuery.value.trim();
+  if (!keyword) return;
+  router.push({ path: "/search", query: { q: keyword } });
 }
 
-const userMenuItems = computed(() => [
-  isHome.value
-    ? { label: "管理后台", icon: "i-lucide-layout-dashboard", onSelect: () => router.push("/dashboard") }
-    : { label: "回到首页", icon: "i-lucide-house", onSelect: () => router.push("/") },
-  { label: "账户管理", icon: "i-lucide-user", onSelect: () => router.push("/dashboard/account") },
-  { label: "退出登录", icon: "i-lucide-log-out", color: "error" as const, onSelect: signOut },
-]);
-
-async function signOut() {
-  await $fetch("/api/auth/logout", { method: "POST" });
-  await queryCache.invalidateQueries({ key: qk.nav() });
-  router.push("/");
-}
+/** 斜杠聚焦搜索框（与命令面板的 Ctrl+K 互补） */
+const searchRef = ref<{ inputRef?: HTMLInputElement } | null>(null);
 
 function handleKeydown(e: KeyboardEvent) {
-  if (
-    e.key === "/" &&
-    !e.ctrlKey &&
-    !e.metaKey &&
-    !["INPUT", "TEXTAREA", "SELECT"].includes((document.activeElement as HTMLElement)?.tagName) &&
-    document.activeElement?.getAttribute("contenteditable") !== "true"
-  ) {
-    e.preventDefault();
-    searchRef.value?.focus();
-  }
+  if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+  const el = document.activeElement as HTMLElement | null;
+  if (el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
+  if (el?.isContentEditable) return;
+  e.preventDefault();
+  searchRef.value?.inputRef?.focus();
 }
 
-onMounted(() => {
-  window.addEventListener("keydown", handleKeydown);
-});
+onMounted(() => window.addEventListener("keydown", handleKeydown));
+onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
 
-onBeforeUnmount(() => {
-  window.removeEventListener("keydown", handleKeydown);
-});
+async function signOut() {
+  try {
+    await $fetch("/api/auth/logout", { method: "POST" });
+  } catch {
+    // 服务端已失效也继续清理本地状态
+  }
+  // 登出后清空所有按身份隔离的查询缓存（不止 nav），并立即刷新会话状态，
+  // 避免左下角短暂仍显示上一个已退出账号。
+  await refreshUserSession();
+  await queryCache.invalidateQueries({ key: allUserRoots });
+  router.push("/");
+}
 </script>

@@ -10,10 +10,8 @@
     <div class="relative w-full max-w-[440px]">
       <div class="text-center mb-8">
         <div class="relative inline-flex mb-5">
-          <div class="absolute inset-0 rounded-2xl bg-gradient-to-br from-sky-500 to-cyan-500 blur-2xl opacity-50" />
-          <div class="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 via-blue-500 to-cyan-500 shadow-2xl shadow-sky-500/30">
-            <UIcon name="i-lucide-compass" class="h-7 w-7 text-white" />
-          </div>
+          <div class="absolute inset-0 rounded-2xl bg-gradient-to-br from-primary to-cyan-500 blur-2xl opacity-50" />
+          <BrandLogo size="xl" class="relative shadow-2xl shadow-primary/30" />
         </div>
         <h1 class="reset-title text-3xl font-bold tracking-tight bg-gradient-to-r from-slate-900 via-slate-700 to-slate-900 dark:from-white dark:via-slate-200 dark:to-white bg-clip-text text-transparent">
           OneNav

@@ -12,6 +12,7 @@ export const qk = {
   manageCategories: () => ["categories", "manage"] as const,
   users: () => ["users"] as const,
   account: () => ["account"] as const,
+  auditLogs: (params: Record<string, unknown>) => ["auditLogs", params] as const,
 };
 
 const ROOTS = {
@@ -33,6 +34,12 @@ export const entityRoots: Record<"Link" | "Category" | "User", readonly (readonl
 };
 
 export const sessionRoot = ROOTS.auth;
+
+/**
+ * 身份切换（登录 / 登出 / 换号）时需要失效的全部查询根。
+ * 这些查询的数据都按 userId / 登录态隔离，不清会串用上一个身份的缓存。
+ */
+export const allUserRoots: readonly (readonly string[])[] = Object.values(ROOTS);
 
 /**
  * 查询失败时退回空值而不是让 SSR 抛 500（错误对象也无法序列化进 payload）。

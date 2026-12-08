@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-6">
+  <div class="flex h-[calc(100dvh-2.5rem)] flex-col gap-4 overflow-hidden">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div>
         <h1 class="text-2xl font-bold text-foreground font-display">链接管理</h1>
@@ -27,7 +27,7 @@
         placeholder="搜索标题、网址或分类"
         class="w-full sm:w-64"
       />
-      <USelect v-model="categoryFilter" :items="categoryFilterItems" class="w-40" />
+      <USelect v-model="categoryFilter" :items="categoryFilterItems" :leading-icon="categoryFilterIcon" class="w-40" />
       <USelect v-model="visibility" :items="visibilityItems" class="w-32" />
       <USelect v-model="sort" :items="sortItems" class="w-36" />
       <UButton
@@ -42,83 +42,99 @@
       </UButton>
     </div>
 
-    <div class="overflow-x-auto rounded-2xl border border-border bg-card">
-      <table class="w-full min-w-[720px] border-collapse text-left">
-        <thead class="bg-muted/50 text-xs font-medium text-muted-foreground">
-          <tr>
-            <!--
-              列宽策略：只有「链接」列吃掉剩余宽度（w-full），
-              其余列用 w-px + whitespace-nowrap 收缩到内容宽度，避免长文本把别的列挤变形。
-            -->
-            <th class="w-px whitespace-nowrap px-3 py-2.5">
-              <UCheckbox :model-value="allSelected" @update:model-value="toggleAll" />
-            </th>
-            <th class="w-px whitespace-nowrap px-1 py-2.5" />
-            <th class="w-full px-3 py-2.5">链接</th>
-            <th class="hidden w-px whitespace-nowrap px-3 py-2.5 sm:table-cell">分类</th>
-            <th v-if="isAdmin" class="hidden w-px whitespace-nowrap px-3 py-2.5 lg:table-cell">创建者</th>
-            <th class="w-px whitespace-nowrap px-3 py-2.5">可见性</th>
-            <th class="hidden w-px whitespace-nowrap px-3 py-2.5 md:table-cell">创建时间</th>
-            <th class="w-px whitespace-nowrap px-3 py-2.5 text-right">操作</th>
-          </tr>
-        </thead>
+    <div class="min-h-0 flex-1">
+    <DataTable
+      v-model:selected="selectedIds"
+      :columns="columns"
+      :data="displayed"
+      row-key="id"
+      selectable
+      sticky-header
+      :loading="pending"
+      :loading-rows="6"
+      :min-width="880"
+      body-height="fill"
+      class="h-full"
+      empty-text="还没有链接"
+      @update:selected="onSelectionChange"
+    >
+      <template #cell-link="{ row }">
+        <div class="flex min-w-0 items-center gap-3">
+          <span class="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border/60 bg-muted/60">
+            <img
+              v-if="row.favicon"
+              :src="row.favicon.startsWith('/') ? row.favicon : proxyImageUrl(row.favicon, 64)"
+              alt=""
+              class="h-5 w-5 object-contain"
+              loading="lazy"
+            >
+            <UIcon v-else name="i-lucide-bookmark" class="h-4 w-4 text-muted-foreground" />
+          </span>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <a
+                :href="row.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="truncate text-sm font-medium text-foreground hover:text-primary"
+              >
+                {{ row.title }}
+              </a>
+              <UIcon v-if="row.isPinned" name="i-lucide-pin" class="h-3.5 w-3.5 shrink-0 rotate-45 text-primary" />
+            </div>
+            <p class="truncate text-xs text-muted-foreground">{{ row.url }}</p>
+          </div>
+        </div>
+      </template>
 
-        <VueDraggable
-          v-if="!hasFilters"
-          v-model="tableItems"
-          tag="tbody"
-          handle=".drag-handle"
-          :animation="160"
-          :disabled="!currentUserId"
-          ghost-class="opacity-40"
-          chosen-class="bg-primary/5"
-          drag-class="shadow-lg"
-          @end="persistOrder"
-        >
-          <DashboardLinkRow
-            v-for="link in tableItems"
-            :key="link.id"
-            :link="link"
-            :selected="selected.has(link.id)"
-            :draggable="true"
-            :is-admin="isAdmin"
-            :current-user-id="currentUserId"
-            @toggle="toggle(link.id)"
-            @edit="openEdit(link)"
-            @delete="requestDelete(link)"
+      <template #cell-category="{ row }">
+        <span class="inline-flex max-w-[10rem] items-center gap-1.5 text-xs text-muted-foreground">
+          <DynamicIcon :name="row.category?.icon || 'Folder'" class-name="h-3.5 w-3.5 shrink-0" />
+          <span class="truncate">{{ row.category?.name || "未分类" }}</span>
+        </span>
+      </template>
+
+      <template #cell-owner="{ row }">
+        <span class="block max-w-[8rem] truncate text-xs text-muted-foreground">
+          {{ row.userId === currentUserId ? "我" : row.user?.name || row.user?.username || "—" }}
+        </span>
+      </template>
+
+      <template #cell-visibility="{ row }">
+        <StatusBadge v-if="row.isHidden" color="error">已隐藏</StatusBadge>
+        <StatusBadge v-else-if="row.isPrivate" color="warning">私有</StatusBadge>
+        <StatusBadge v-else color="success">公开</StatusBadge>
+      </template>
+
+      <template #cell-createdAt="{ row }">
+        <span class="text-xs tabular-nums text-muted-foreground">{{ formatDate(row.createdAt) }}</span>
+      </template>
+
+      <template #cell-actions="{ row }">
+        <UDropdownMenu :items="rowMenu(row)" :content="{ align: 'end' }">
+          <UButton
+            variant="ghost"
+            color="neutral"
+            size="xs"
+            square
+            icon="i-lucide-ellipsis"
+            aria-label="链接操作"
           />
-        </VueDraggable>
+        </UDropdownMenu>
+      </template>
 
-        <tbody v-else>
-          <DashboardLinkRow
-            v-for="link in displayed"
-            :key="link.id"
-            :link="link"
-            :selected="selected.has(link.id)"
-            :draggable="false"
-            :is-admin="isAdmin"
-            :current-user-id="currentUserId"
-            @toggle="toggle(link.id)"
-            @edit="openEdit(link)"
-            @delete="requestDelete(link)"
-          />
-        </tbody>
-      </table>
-
-      <!-- 加载态：骨架行，与最终表格行高一致，避免内容跳动 -->
-      <div v-if="pending" class="space-y-2 p-3">
-        <USkeleton v-for="i in 6" :key="i" class="h-11 w-full rounded-lg" />
-      </div>
-      <EmptyState
-        v-else-if="displayed.length === 0"
-        compact
-        icon="i-lucide-bookmark-x"
-        :title="hasFilters ? '没有符合条件的链接' : '还没有链接'"
-        :description="hasFilters ? '调整筛选条件后重试' : '点击右上角「新增链接」开始添加'"
-      />
+      <template #empty>
+        <EmptyState
+          compact
+          icon="i-lucide-bookmark-x"
+          :title="hasFilters ? '没有符合条件的链接' : '还没有链接'"
+          :description="hasFilters ? '调整筛选条件后重试' : '点击右上角「新增链接」开始添加'"
+        />
+      </template>
+    </DataTable>
     </div>
 
-    <UModal
+    <MorphModal
       v-model:open="formOpen"
       :title="editingLink ? '编辑链接' : '新增链接'"
       :ui="{ content: 'max-w-2xl' }"
@@ -135,7 +151,7 @@
           @cancel="formOpen = false"
         />
       </template>
-    </UModal>
+    </MorphModal>
 
     <ConfirmDialog
       :open="deleteOpen"
@@ -148,52 +164,71 @@
       @confirm="confirmDelete"
     />
 
+    <!-- 所有批量操作统一走这一个确认框 -->
     <ConfirmDialog
-      :open="batchDeleteOpen"
-      title="批量删除"
-      confirm-label="确认删除"
-      :loading="deleting"
-      :impact="[`将删除选中的 ${selectedCount} 个链接`]"
-      irreversible
-      @update:open="(v) => { if (!v) batchDeleteOpen = false }"
-      @confirm="confirmBatchDelete"
+      :open="batchConfirmOpen"
+      :title="batchConfirmMeta?.title ?? '批量操作'"
+      :confirm-label="batchConfirmMeta?.label ?? '确认'"
+      :loading="batchConfirm.loading"
+      :impact="batchConfirmMeta?.impact ?? []"
+      :irreversible="batchConfirmMeta?.irreversible ?? false"
+      :danger="batchConfirm.kind === 'delete'"
+      @update:open="(v) => { if (!v) batchConfirmOpen = false }"
+      @confirm="confirmBatchAction"
     />
+
+    <!-- 批量移动：在弹窗内选择目标分类 -->
+    <MorphModal v-model:open="moveOpen" title="移动链接到分类" :ui="{ content: 'max-w-md' }">
+      <template #body>
+        <div class="space-y-3">
+          <p class="text-sm text-muted-foreground">
+            将选中的 <span class="font-medium text-foreground">{{ selectedCount }}</span> 个链接移动到：
+          </p>
+          <USelect
+            v-model="batchCategory"
+            :items="batchCategoryItems"
+            :leading-icon="batchCategoryIcon"
+            placeholder="选择目标分类"
+            class="w-full"
+          />
+        </div>
+      </template>
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton color="neutral" variant="ghost" @click="moveOpen = false">取消</UButton>
+          <UButton :disabled="!batchCategory" :loading="batchConfirm.loading" @click="confirmBatchMove">
+            移动
+          </UButton>
+        </div>
+      </template>
+    </MorphModal>
 
     <!--
       批量操作栏：固定在视口底部（sticky），长列表滚动时也始终可操作。
-      与撤销条合并成一块，避免出现两条各自为政的提示区。
+      撤销入口已集成进 toast，这里只保留选中态与操作按钮。
     -->
     <div
-      v-if="selectedCount > 0 || undoBanner.open"
-      class="sticky bottom-0 z-30 mt-4 space-y-2 rounded-2xl border border-border bg-card/95 p-3 shadow-lg shadow-black/5 backdrop-blur-md"
+      v-if="selectedCount > 0"
+      class="sticky bottom-0 z-30 mt-4 rounded-2xl border border-border bg-card/95 p-3 shadow-lg shadow-black/5 backdrop-blur-md"
     >
-      <div v-if="selectedCount > 0" class="flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <span class="text-sm font-medium text-primary">已选择 {{ selectedCount }} 项</span>
         <div class="ml-auto flex flex-wrap items-center gap-2">
-          <UButton size="xs" variant="soft" color="success" icon="i-lucide-globe" @click="batchVisibility(false)">
+          <UButton size="xs" variant="soft" color="success" icon="i-lucide-globe" @click="requestBatchVisibility(false)">
             设为公开
           </UButton>
-          <UButton size="xs" variant="soft" color="warning" icon="i-lucide-lock" @click="batchVisibility(true)">
+          <UButton size="xs" variant="soft" color="warning" icon="i-lucide-lock" @click="requestBatchVisibility(true)">
             设为私有
           </UButton>
-          <UButton size="xs" variant="soft" color="neutral" icon="i-lucide-pin" @click="batchPin(true)">
+          <UButton size="xs" variant="soft" color="neutral" icon="i-lucide-pin" @click="requestBatchPin(true)">
             置顶
           </UButton>
-          <UButton size="xs" variant="soft" color="neutral" icon="i-lucide-pin-off" @click="batchPin(false)">
+          <UButton size="xs" variant="soft" color="neutral" icon="i-lucide-pin-off" @click="requestBatchPin(false)">
             取消置顶
           </UButton>
-          <div class="flex items-center gap-1">
-            <USelect v-model="batchCategory" :items="batchCategoryItems" placeholder="移动到分类" class="w-40" />
-            <UButton
-              size="xs"
-              variant="soft"
-              color="neutral"
-              :disabled="!batchCategory"
-              @click="batchMove"
-            >
-              移动
-            </UButton>
-          </div>
+          <UButton size="xs" variant="soft" color="neutral" icon="i-lucide-folder-input" @click="openBatchMove">
+            移动
+          </UButton>
           <UButton size="xs" variant="soft" color="error" icon="i-lucide-trash-2" @click="requestBatchDelete">
             删除
           </UButton>
@@ -202,36 +237,36 @@
           </UButton>
         </div>
       </div>
-
-      <div v-if="undoBanner.open" class="flex flex-wrap items-center gap-3 border-t border-border/60 pt-2">
-        <div class="flex items-center gap-2">
-          <UIcon name="i-lucide-rotate-ccw" class="h-4 w-4" />
-          <span class="text-sm text-foreground">{{ undoBanner.message }}</span>
-        </div>
-        <span class="text-xs text-muted-foreground">撤销剩余 {{ undoBanner.remainingSec }}s</span>
-        <UButton
-          size="xs"
-          variant="soft"
-          color="neutral"
-          :disabled="undoBanner.undoing || undoBanner.remainingSec <= 0"
-          :loading="undoBanner.undoing"
-          @click="handleUndo"
-        >
-          撤销
-        </UButton>
-        <UButton size="xs" variant="ghost" color="neutral" @click="clearUndoBanner">
-          关闭
-        </UButton>
-      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { VueDraggable } from "vue-draggable-plus";
+import type { DropdownMenuItem } from "@nuxt/ui";
 import type { Category, Link as LinkType, LinkFormData, SessionUser } from "~~/shared/types";
+import type { DataTableColumn } from "~/components/ui/data-table/types";
+import DataTable from "~/components/ui/data-table/DataTable.vue";
 
 definePageMeta({ middleware: "auth", layout: "dashboard" });
+
+type LinkRow = LinkType & {
+  user?: { id: string; name: string | null; username: string | null; image: string | null };
+};
+
+/** 可乐观更新的字段子集 */
+type LinkPatch = Partial<
+  Pick<LinkType, "title" | "url" | "altUrl" | "description" | "favicon" | "categoryId" | "isPrivate" | "isPinned">
+>;
+
+/** 表格列：拖拽手柄挂在「链接」列，操作列只留一个「⋯」菜单 */
+const columns: DataTableColumn<LinkRow>[] = [
+  { id: "link", key: "title", header: "链接", width: "full" },
+  { id: "category", header: "分类", width: "auto" },
+  { id: "owner", header: "创建者", width: "auto", hideBelow: "lg" },
+  { id: "visibility", header: "可见性", width: "auto" },
+  { id: "createdAt", key: "createdAt", header: "创建时间", width: "auto", sortable: true },
+  { id: "actions", header: "操作", width: "auto", align: "end" },
+];
 
 const requestFetch = useRequestFetch();
 const toast = useAppToast();
@@ -280,8 +315,12 @@ const topCategories = computed(() => (categoryData.value ?? []).filter((category
 
 const flatCategories = computed(() =>
   topCategories.value.flatMap((category) => [
-    { id: category.id, name: category.name },
-    ...(category.children ?? []).map((child) => ({ id: child.id, name: `${category.name} / ${child.name}` })),
+    { id: category.id, name: category.name, icon: categoryIconName(category.icon) },
+    ...(category.children ?? []).map((child) => ({
+      id: child.id,
+      name: `${category.name} / ${child.name}`,
+      icon: categoryIconName(child.icon),
+    })),
   ]),
 );
 
@@ -296,12 +335,28 @@ const hasFilters = computed(
 );
 
 const categoryFilterItems = computed(() => [
-  { label: "全部分类", value: "all" },
-  ...flatCategories.value.map((category) => ({ label: category.name, value: category.id })),
+  { label: "全部分类", value: "all", icon: "i-lucide-layers" },
+  ...flatCategories.value.map((category) => ({
+    label: category.name,
+    value: category.id,
+    icon: category.icon,
+  })),
 ]);
 
 const batchCategoryItems = computed(() =>
-  flatCategories.value.map((category) => ({ label: category.name, value: category.id })),
+  flatCategories.value.map((category) => ({
+    label: category.name,
+    value: category.id,
+    icon: category.icon,
+  })),
+);
+
+/** 分类筛选 / 批量移动：收起状态也显示当前选中分类的图标 */
+const categoryFilterIcon = computed(
+  () => categoryFilterItems.value.find((item) => item.value === categoryFilter.value)?.icon,
+);
+const batchCategoryIcon = computed(
+  () => batchCategoryItems.value.find((item) => item.value === batchCategory.value)?.icon,
 );
 
 const visibilityItems = [
@@ -312,7 +367,8 @@ const visibilityItems = [
 
 const sortItems = [
   { label: "最近创建", value: "recent" },
-  { label: "手动排序", value: "order" },
+  { label: "最早创建", value: "oldest" },
+  { label: "标题 A-Z", value: "title" },
 ];
 
 const displayed = computed(() => {
@@ -331,41 +387,36 @@ const displayed = computed(() => {
   const pinnedFirst = (list: LinkType[]) =>
     [...list].sort((a, b) => Number(b.isPinned) - Number(a.isPinned));
 
-  if (sort.value === "order") {
-    return pinnedFirst(list).sort((a, b) => {
+  const sorted = pinnedFirst(list);
+  if (sort.value === "oldest") {
+    return sorted.sort((a, b) => {
       if (a.isPinned !== b.isPinned) return Number(b.isPinned) - Number(a.isPinned);
-      return a.sortOrder - b.sortOrder;
+      return +new Date(a.createdAt) - +new Date(b.createdAt);
     });
   }
-  return pinnedFirst(list).sort((a, b) => {
+  if (sort.value === "title") {
+    return sorted.sort((a, b) => {
+      if (a.isPinned !== b.isPinned) return Number(b.isPinned) - Number(a.isPinned);
+      return a.title.localeCompare(b.title, "zh-Hans-CN");
+    });
+  }
+  return sorted.sort((a, b) => {
     if (a.isPinned !== b.isPinned) return Number(b.isPinned) - Number(a.isPinned);
     return +new Date(b.createdAt) - +new Date(a.createdAt);
   });
 });
 
-const tableItems = ref<LinkType[]>([]);
-watch(displayed, (list) => (tableItems.value = [...list]), { immediate: true });
+const selectedIds = ref<string[]>([]);
+const selectedCount = computed(() => selectedIds.value.length);
 
-const selected = ref<Set<string>>(new Set());
-const selectedCount = computed(() => selected.value.size);
+const selected = computed(() => new Set(selectedIds.value));
 
-const allSelected = computed(
-  () => displayed.value.length > 0 && displayed.value.every((link) => selected.value.has(link.id)),
-);
-
-function toggle(id: string) {
-  const next = new Set(selected.value);
-  if (next.has(id)) next.delete(id);
-  else next.add(id);
-  selected.value = next;
-}
-
-function toggleAll() {
-  selected.value = allSelected.value ? new Set() : new Set(displayed.value.map((link) => link.id));
+function onSelectionChange(ids: string[]) {
+  selectedIds.value = ids;
 }
 
 function clearSelection() {
-  selected.value = new Set();
+  selectedIds.value = [];
 }
 
 function resetFilters() {
@@ -410,18 +461,104 @@ function openEdit(link: LinkType) {
 
 async function handleSubmit(data: LinkFormData) {
   submitting.value = true;
-  try {
-    if (editingLink.value) {
-      await $fetch(`/api/links/${editingLink.value.id}`, { method: "PUT", body: data });
-      toast.success("链接已更新");
-    } else {
-      await $fetch("/api/links", { method: "POST", body: data });
-      toast.success("链接已创建");
+  const cached = readCachedLinks();
+  const category = flatCategories.value.find((c) => c.id === data.categoryId);
+  const categoryRef = category
+    ? { id: category.id, name: category.name, icon: category.icon ?? null }
+    : undefined;
+
+  // 用于乐观展示的字段（和列表列相关）
+  const displayPatch = {
+    title: data.title,
+    url: data.url,
+    altUrl: data.altUrl || null,
+    description: data.description || null,
+    favicon: data.favicon || null,
+    categoryId: data.categoryId,
+    isPrivate: data.isPrivate,
+    isPinned: data.isPinned ?? false,
+    category: categoryRef,
+  };
+
+  // ---------- 更新：先改缓存，PUT 后静默，失败回滚 ----------
+  if (editingLink.value) {
+    const id = editingLink.value.id;
+    const previous = cached.find((l) => l.id === id);
+    const rollback: LinkPatch = {};
+    if (previous) {
+      for (const key of Object.keys(displayPatch) as Array<keyof typeof displayPatch>) {
+        (rollback as Record<string, unknown>)[key] = previous[key as keyof LinkType];
+      }
     }
+
+    patchCache([id], displayPatch as LinkPatch);
     formOpen.value = false;
-    await refreshLinks();
+
+    try {
+      await $fetch(`/api/links/${id}`, { method: "PUT", body: data });
+      notify("Link");
+      toast.success("链接已更新");
+    } catch (error) {
+      restoreCache([{ id, patch: rollback }]);
+      toast.error(errorMessage(error, "保存失败，已恢复原值"));
+    } finally {
+      submitting.value = false;
+    }
+    return;
+  }
+
+  // ---------- 创建：先插入临时行，POST 后替换为真实行，失败移除 ----------
+  const tempId = `optimistic-${Date.now()}`;
+  const now = new Date().toISOString();
+  const tempRow: LinkType = {
+    id: tempId,
+    title: data.title || data.url,
+    url: data.url,
+    altUrl: data.altUrl || null,
+    description: data.description || null,
+    favicon: data.favicon || null,
+    categoryId: data.categoryId,
+    userId: currentUserId.value,
+    isPrivate: data.isPrivate,
+    isHidden: false,
+    isPinned: data.isPinned ?? false,
+    sortOrder: -1,
+    status: "active",
+    createdAt: now,
+    updatedAt: now,
+    category: categoryRef,
+  };
+
+  queryCache.setQueryData<{ data: LinkType[]; total: number }>(qk.manageLinks(), (old) => {
+    if (!old) return { data: [tempRow], total: 1 };
+    return { ...old, data: [tempRow, ...old.data], total: old.total + 1 };
+  });
+  formOpen.value = false;
+
+  try {
+    const created = await $fetch<LinkType>("/api/links", { method: "POST", body: data });
+    // 用真实行替换临时行
+    queryCache.setQueryData<{ data: LinkType[]; total: number }>(qk.manageLinks(), (old) => {
+      if (!old) return old as never;
+      return {
+        ...old,
+        data: old.data.map((link) =>
+          link.id === tempId ? { ...created, category: created.category ?? categoryRef } : link,
+        ),
+      };
+    });
     notify("Link");
+    toast.success("链接已创建");
   } catch (error) {
+    // 移除临时行
+    queryCache.setQueryData<{ data: LinkType[]; total: number }>(qk.manageLinks(), (old) => {
+      if (!old) return old as never;
+      return {
+        ...old,
+        data: old.data.filter((link) => link.id !== tempId),
+        total: Math.max(0, old.total - 1),
+      };
+    });
     toast.error(errorMessage(error, "保存失败"));
   } finally {
     submitting.value = false;
@@ -449,9 +586,7 @@ async function confirmDelete() {
     await $fetch(`/api/links/${link.id}`, { method: "DELETE" });
     toast.success("链接已删除");
     deleteTarget.value = null;
-    const next = new Set(selected.value);
-    next.delete(link.id);
-    selected.value = next;
+    selectedIds.value = selectedIds.value.filter((id) => id !== link.id);
     await refreshLinks();
     notify("Link");
   } catch (error) {
@@ -461,60 +596,8 @@ async function confirmDelete() {
   }
 }
 
-const UNDO_WINDOW_MS = 10_000;
-
-const undoBanner = ref({
-  open: false,
-  message: "",
-  remainingSec: 0,
-  undoing: false,
-});
-
-let undoAction: null | (() => Promise<void>);
-let undoInterval: ReturnType<typeof setInterval> | null;
-
-function clearUndoBanner() {
-  undoAction = null;
-  if (undoInterval) {
-    clearInterval(undoInterval);
-    undoInterval = null;
-  }
-  undoBanner.value.open = false;
-  undoBanner.value.message = "";
-  undoBanner.value.remainingSec = 0;
-  undoBanner.value.undoing = false;
-}
-
-function showUndoBanner(message: string, onUndo: () => Promise<void>) {
-  clearUndoBanner();
-  undoBanner.value.open = true;
-  undoBanner.value.message = message;
-  undoBanner.value.remainingSec = Math.ceil(UNDO_WINDOW_MS / 1000);
-  undoAction = onUndo;
-
-  const startedAt = Date.now();
-  undoInterval = setInterval(() => {
-    const elapsed = Date.now() - startedAt;
-    const remaining = Math.max(0, UNDO_WINDOW_MS - elapsed);
-    undoBanner.value.remainingSec = Math.ceil(remaining / 1000);
-    if (remaining <= 0) clearUndoBanner();
-  }, 250);
-}
-
-async function handleUndo() {
-  if (!undoBanner.value.open || undoBanner.value.undoing || !undoAction) return;
-  undoBanner.value.undoing = true;
-  try {
-    await undoAction();
-    clearUndoBanner();
-  } catch {
-    toast.error("撤销失败");
-    undoBanner.value.undoing = false;
-  }
-}
-
 /**
- * 批量撤销用的单条字段回写。
+ * 写库函数。
  *
  * 单独抽成函数：Nuxt 的 `$fetch` 对模板字面量路径会做深度类型推导，
  * 直接写在对象字面量的箭头函数里会触发 TS2321（类型比较栈过深）。
@@ -524,115 +607,317 @@ async function putLinkField(id: string, body: Record<string, unknown>): Promise<
   await $fetch(path, { method: "PUT", body });
 }
 
-async function batchApplyWithUndo<TSnapshot>(opts: {
-  label: string;
-  patch: (link: LinkType) => Record<string, unknown>;
-  snapshot: (link: LinkType) => TSnapshot;
-  restore: (id: string, snapshot: TSnapshot) => Promise<void>;
-  undoMessage: string;
-}) {
-  const targets = displayed.value.filter((link) => selected.value.has(link.id));
-  if (targets.length === 0) return;
+/* ---------------------- 乐观更新：本地先改，撤销窗口后才写库 ---------------------- */
 
-  const snapshots = new Map<string, TSnapshot>();
-  for (const link of targets) snapshots.set(link.id, opts.snapshot(link));
+/**
+ * 乐观写入的核心思路
+ *
+ * 直接改查询缓存（`setQueryData`），不再维护 overlay 层：
+ *   - 写库成功后**只做校验**，不 invalidate/refetch，避免「本地已变 → 刷新又变一次」的重复动画
+ *   - 写库失败才回滚本地 + 弹 error toast
+ *
+ * 撤销：从缓存里恢复旧值（纯本地，不发请求）。
+ */
 
-  let ok = 0;
-  let failed = 0;
-  const okIds: string[] = [];
+/** 取当前缓存里的链接列表 */
+function readCachedLinks(): LinkType[] {
+  return queryCache.getQueryData<{ data: LinkType[]; total: number }>(qk.manageLinks())?.data ?? items.value;
+}
 
-  for (const link of targets) {
-    try {
-      await $fetch(`/api/links/${link.id}`, { method: "PUT", body: opts.patch(link) });
-      ok += 1;
-      okIds.push(link.id);
-    } catch {
-      failed += 1;
-    }
+/** 把补丁写进查询缓存 */
+function patchCache(ids: string[], patch: LinkPatch) {
+  const idSet = new Set(ids);
+  queryCache.setQueryData<{ data: LinkType[]; total: number }>(qk.manageLinks(), (old) => {
+    if (!old) return old as never;
+    return {
+      ...old,
+      data: old.data.map((link) => (idSet.has(link.id) ? { ...link, ...patch } : link)),
+    };
+  });
+}
+
+/** 用指定值覆盖缓存里某条链接的字段（回滚用） */
+function restoreCache(entries: Array<{ id: string; patch: LinkPatch }>) {
+  if (entries.length === 0) return;
+  const map = new Map(entries.map((e) => [e.id, e.patch]));
+  queryCache.setQueryData<{ data: LinkType[]; total: number }>(qk.manageLinks(), (old) => {
+    if (!old) return old as never;
+    return {
+      ...old,
+      data: old.data.map((link) => {
+        const patch = map.get(link.id);
+        return patch ? { ...link, ...patch } : link;
+      }),
+    };
+  });
+}
+
+/** id → 待写库的计时器 */
+const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * 统一的乐观写操作。
+ *
+ * 流程：
+ *   1. 立刻把补丁写进查询缓存（UI 立即生效，不触发骨架屏/闪烁）
+ *   2. toast 给出撤销入口，计时器 = UNDO_WINDOW_MS
+ *   3. 撤销 → 用旧值覆盖缓存，不发任何请求
+ *   4. 计时器走完 → PUT 写库
+ *      - 成功：静默（缓存已是目标值，无需 refetch，也就没有第二次动画）
+ *      - 失败：回滚缓存 + 弹 error toast
+ *
+ * @param ids     受影响的链接 id
+ * @param patch   要写入的字段
+ * @param message toast 标题
+ */
+function optimisticUpdate(ids: string[], patch: LinkPatch, message: string) {
+  if (ids.length === 0) return;
+
+  // 记录回滚所需的旧值
+  const cached = readCachedLinks();
+  const rollback = ids
+    .map((id) => {
+      const link = cached.find((l) => l.id === id);
+      if (!link) return null;
+      const previous: LinkPatch = {};
+      for (const key of Object.keys(patch) as Array<keyof LinkPatch>) {
+        (previous as Record<string, unknown>)[key] = link[key as keyof LinkType];
+      }
+      return { id, patch: previous };
+    })
+    .filter((x): x is { id: string; patch: LinkPatch } => x !== null);
+
+  // 1. 立刻改本地
+  patchCache(ids, patch);
+
+  // 2. 起计时器
+  for (const id of ids) {
+    const existing = pendingTimers.get(id);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      void commitPending(id, patch, rollback.find((r) => r.id === id)?.patch ?? {});
+    }, UNDO_WINDOW_MS);
+    pendingTimers.set(id, timer);
   }
 
-  if (ok > 0) toast.success(`${opts.label}成功 ${ok} 个`);
-  if (failed > 0) toast.error(`${failed} 个操作失败（可能无权限）`);
+  clearSelection();
 
-  await refreshLinks();
-  notify("Link");
-
-  if (ok > 0) {
-    showUndoBanner(opts.undoMessage, async () => {
-      let restored = 0;
-      let restoreFailed = 0;
-      for (const id of okIds) {
-        const snap = snapshots.get(id);
-        if (!snap) continue;
-        try {
-          await opts.restore(id, snap);
-          restored += 1;
-        } catch {
-          restoreFailed += 1;
+  // 3. 撤销：纯本地回滚
+  toast.withUndo(
+    message,
+    () => {
+      for (const id of ids) {
+        const timer = pendingTimers.get(id);
+        if (timer) {
+          clearTimeout(timer);
+          pendingTimers.delete(id);
         }
       }
-      await refreshLinks();
-      notify("Link");
-      if (restored > 0) {
-        toast.success(`撤销成功 ${restored} 个`);
-      }
-      if (restoreFailed > 0) {
-        toast.error(`撤销失败 ${restoreFailed} 个（可能已被二次编辑）`);
-      }
-    });
+      restoreCache(rollback);
+    },
+    {
+      // 4. 提前关闭 toast（× / 滑动）= 放弃撤销 → 立即写库，不等计时器
+      onDismiss: () => {
+        for (const entry of rollback) {
+          const timer = pendingTimers.get(entry.id);
+          if (timer) {
+            clearTimeout(timer);
+            pendingTimers.delete(entry.id);
+          }
+          void commitPending(entry.id, patch, entry.patch);
+        }
+      },
+    },
+  );
+}
+
+/**
+ * 计时器到点：把补丁真正写进数据库。
+ *
+ * 成功后**不刷新**：缓存里已经是目标值，再 invalidate 会让行闪烁一次，
+ * 用户会看到「刚才变过一次，现在又变一次」。只有失败才回滚 + 提示。
+ */
+async function commitPending(id: string, patch: LinkPatch, rollback: LinkPatch) {
+  pendingTimers.delete(id);
+  try {
+    await putLinkField(id, patch);
+    notify("Link");
+  } catch (error) {
+    restoreCache([{ id, patch: rollback }]);
+    toast.error(errorMessage(error, "保存失败，已恢复原值"));
   }
 }
 
-function batchVisibility(isPrivate: boolean) {
-  const label = isPrivate ? "设为私有" : "设为公开";
-  const undoMessage = `已完成：${label}。${Math.ceil(UNDO_WINDOW_MS / 1000)} 秒内可撤销`;
+/** 离开页面前清掉所有计时器，避免卸载后仍在后台发请求 */
+onBeforeUnmount(() => {
+  for (const timer of pendingTimers.values()) clearTimeout(timer);
+  pendingTimers.clear();
+});
 
-  void batchApplyWithUndo({
-    label,
-    undoMessage,
-    patch: () => ({ isPrivate }),
-    snapshot: (link) => ({ isPrivate: link.isPrivate }),
-    restore: (id, snap) => putLinkField(id, { isPrivate: snap.isPrivate }),
-  });
+/* ---------------------- 批量操作确认（全部先弹确认框） ---------------------- */
+
+/** 确认框状态：一次性描述「哪个批量操作、影响多少条」 */
+type BatchKind = "public" | "private" | "pin" | "unpin" | "delete";
+
+const batchConfirm = ref<{ kind: BatchKind | null; loading: boolean }>({ kind: null, loading: false });
+
+/** 目标分类名称（确认框文案用） */
+const batchCategoryName = computed(
+  () => batchCategoryItems.value.find((item) => item.value === batchCategory.value)?.label ?? "",
+);
+
+const batchConfirmMeta = computed(() => {
+  const kind = batchConfirm.value.kind;
+  const count = selectedCount.value;
+  const map: Record<BatchKind, { title: string; label: string; impact: string[]; irreversible?: boolean }> = {
+    public: {
+      title: "批量设为公开",
+      label: "设为公开",
+      impact: [`将把选中的 ${count} 个链接设为公开`],
+    },
+    private: {
+      title: "批量设为私有",
+      label: "设为私有",
+      impact: [`将把选中的 ${count} 个链接设为私有（仅自己可见）`],
+    },
+    pin: {
+      title: "批量置顶",
+      label: "置顶",
+      impact: [`将把选中的 ${count} 个链接置顶`],
+    },
+    unpin: {
+      title: "批量取消置顶",
+      label: "取消置顶",
+      impact: [`将取消选中 ${count} 个链接的置顶`],
+    },
+    delete: {
+      title: "批量删除链接",
+      label: "确认删除",
+      impact: [`将删除选中的 ${count} 个链接`, "链接会连同其排序位置一起移除"],
+      irreversible: true,
+    },
+  };
+  return kind ? map[kind] : null;
+});
+
+const batchConfirmOpen = computed({
+  get: () => batchConfirm.value.kind !== null,
+  set: (open: boolean) => {
+    if (!open) batchConfirm.value = { kind: null, loading: false };
+  },
+});
+
+function requestBatch(kind: BatchKind) {
+  if (selectedCount.value === 0) return;
+  batchConfirm.value = { kind, loading: false };
 }
 
-function batchPin(isPinned: boolean) {
-  const label = isPinned ? "置顶" : "取消置顶";
-  const undoMessage = `已完成：${label}。${Math.ceil(UNDO_WINDOW_MS / 1000)} 秒内可撤销`;
-
-  void batchApplyWithUndo({
-    label,
-    undoMessage,
-    patch: () => ({ isPinned }),
-    snapshot: (link) => ({ isPinned: link.isPinned }),
-    restore: (id, snap) => putLinkField(id, { isPinned: snap.isPinned }),
-  });
+function requestBatchVisibility(isPrivate: boolean) {
+  requestBatch(isPrivate ? "private" : "public");
 }
 
-function batchMove() {
+function requestBatchPin(isPinned: boolean) {
+  requestBatch(isPinned ? "pin" : "unpin");
+}
+
+/** 批量移动弹窗 */
+const moveOpen = ref(false);
+
+function openBatchMove() {
+  if (selectedCount.value === 0) return;
+  batchCategory.value = "";
+  moveOpen.value = true;
+}
+
+async function confirmBatchMove() {
+  if (!batchCategory.value) return;
+  const ids = displayed.value.filter((link) => selected.value.has(link.id)).map((link) => link.id);
+  if (ids.length === 0) {
+    moveOpen.value = false;
+    return;
+  }
   const categoryId = batchCategory.value;
-  if (!categoryId) return;
-  const undoMessage = `已完成：移动到新分类。${Math.ceil(UNDO_WINDOW_MS / 1000)} 秒内可撤销`;
+  const categoryName = batchCategoryName.value;
+  const categoryRef = flatCategories.value.find((c) => c.id === categoryId);
 
-  void batchApplyWithUndo({
-    label: "移动",
-    undoMessage,
-    patch: () => ({ categoryId }),
-    snapshot: (link) => ({ categoryId: link.categoryId }),
-    restore: (id, snap) => putLinkField(id, { categoryId: snap.categoryId }),
-  }).then(() => (batchCategory.value = ""));
+  // 记录旧分类用于失败回滚
+  const cached = readCachedLinks();
+  const rollback = ids
+    .map((id) => {
+      const link = cached.find((l) => l.id === id);
+      return link ? { id, patch: { categoryId: link.categoryId, category: link.category } as LinkPatch } : null;
+    })
+    .filter((x): x is { id: string; patch: LinkPatch } => x !== null);
+
+  // 立即乐观改本地（列表马上显示新分类）
+  patchCache(ids, {
+    categoryId,
+    category: categoryRef
+      ? { id: categoryRef.id, name: categoryRef.name, icon: categoryRef.icon ?? null }
+      : undefined,
+  } as LinkPatch);
+
+  batchConfirm.value.loading = true;
+  moveOpen.value = false;
+  batchCategory.value = "";
+
+  try {
+    // 立即写库（不走 10s 撤销延迟，避免「界面变了但库里没变、一刷新打回原形」）
+    await Promise.all(ids.map((id) => putLinkField(id, { categoryId })));
+    clearSelection();
+    notify("Link");
+    toast.success(`已移动 ${ids.length} 个链接到「${categoryName}」`);
+  } catch (error) {
+    // 失败回滚本地
+    restoreCache(rollback);
+    toast.error(errorMessage(error, "移动失败，已恢复原分类"));
+  } finally {
+    batchConfirm.value.loading = false;
+  }
 }
-
-const batchDeleteOpen = ref(false);
 
 function requestBatchDelete() {
-  if (selectedCount.value > 0) batchDeleteOpen.value = true;
+  requestBatch("delete");
+}
+
+/** 确认后按 kind 分发（除删除外全部走乐观更新，撤销不发请求） */
+async function confirmBatchAction() {
+  const kind = batchConfirm.value.kind;
+  if (!kind) return;
+
+  batchConfirm.value.loading = true;
+  try {
+    const ids = displayed.value.filter((link) => selected.value.has(link.id)).map((link) => link.id);
+    if (ids.length === 0) return;
+
+    switch (kind) {
+      case "public":
+        optimisticUpdate(ids, { isPrivate: false }, `已设为公开 ${ids.length} 个链接`);
+        break;
+      case "private":
+        optimisticUpdate(ids, { isPrivate: true }, `已设为私有 ${ids.length} 个链接`);
+        break;
+      case "pin":
+        optimisticUpdate(ids, { isPinned: true }, `已置顶 ${ids.length} 个链接`);
+        break;
+      case "unpin":
+        optimisticUpdate(ids, { isPinned: false }, `已取消置顶 ${ids.length} 个链接`);
+        break;
+      case "delete":
+        await confirmBatchDelete();
+        break;
+      default:
+        break;
+    }
+  } finally {
+    batchConfirm.value = { kind: null, loading: false };
+  }
 }
 
 async function confirmBatchDelete() {
   deleting.value = true;
   const targets = displayed.value.filter((link) => selected.value.has(link.id));
-  const remaining = new Set(selected.value);
+  const remaining = new Set(selectedIds.value);
 
   type CreateSnapshot = {
     title: string;
@@ -671,16 +956,14 @@ async function confirmBatchDelete() {
     }
   }
 
-  selected.value = remaining;
+  selectedIds.value = [...remaining];
   deleting.value = false;
-  batchDeleteOpen.value = false;
-  toast.success(`已删除 ${ok} 个链接`);
 
   await refreshLinks();
   notify("Link");
 
   if (ok > 0) {
-    showUndoBanner(`已完成：删除 ${ok} 个链接。${Math.ceil(UNDO_WINDOW_MS / 1000)} 秒内可撤销`, async () => {
+    toast.withUndo(`已删除 ${ok} 个链接`, async () => {
       let restored = 0;
       let restoreFailed = 0;
 
@@ -710,28 +993,54 @@ async function confirmBatchDelete() {
       await refreshLinks();
       notify("Link");
 
-      if (restored > 0) toast.success(`撤销成功 ${restored} 个链接`);
-      if (restoreFailed > 0) toast.error(`撤销失败 ${restoreFailed} 个（可能已存在重复链接）`);
+      if (restoreFailed > 0) toast.error(`${restoreFailed} 个撤销失败（可能已存在重复链接）`);
+      return restored;
     });
   }
 }
 
-async function persistOrder() {
-  const pinnedCount = tableItems.value.filter((link) => link.isPinned).length;
-  let pinnedIndex = 0;
-  let unpinnedIndex = pinnedCount;
-  const updates = tableItems.value.map((link) => ({
-    id: link.id,
-    sortOrder: link.isPinned ? pinnedIndex++ : unpinnedIndex++,
-  }));
+/** 操作列菜单：编辑 / 置顶 / 可见性 / 删除 */
+function rowMenu(row: LinkRow): DropdownMenuItem[][] {
+  const items: DropdownMenuItem[][] = [
+    [
+      { label: "编辑", icon: "i-lucide-square-pen", onSelect: () => openEdit(row) },
+      {
+        label: row.isPinned ? "取消置顶" : "置顶",
+        icon: row.isPinned ? "i-lucide-pin-off" : "i-lucide-pin",
+        onSelect: () => void patchLink(row, { isPinned: !row.isPinned }, row.isPinned ? "已取消置顶" : "已置顶"),
+      },
+    ],
+    [
+      {
+        label: row.isPrivate ? "设为公开" : "设为私有",
+        icon: row.isPrivate ? "i-lucide-globe" : "i-lucide-lock",
+        onSelect: () => void patchLink(row, { isPrivate: !row.isPrivate }, row.isPrivate ? "已设为公开" : "已设为私有"),
+      },
+    ],
+  ];
 
-  try {
-    await $fetch("/api/links/reorder", { method: "PUT", body: { updates } });
-    notify("Link");
-    toast.success("排序已保存");
-  } catch {
-    toast.error("排序保存失败");
-    await refreshLinks();
+  if (isAdmin.value || row.userId === currentUserId.value) {
+    items.push([
+      {
+        label: "删除",
+        icon: "i-lucide-trash-2",
+        color: "error",
+        onSelect: () => requestDelete(row),
+      },
+    ]);
   }
+
+  return items;
+}
+
+/** 单条字段快速回写（置顶 / 可见性）：同样走乐观更新，撤销不发请求 */
+function patchLink(row: LinkRow, patch: LinkPatch, message: string) {
+  optimisticUpdate([row.id], patch, message);
+}
+
+function formatDate(value: string | Date): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toISOString().slice(0, 10);
 }
 </script>
