@@ -44,11 +44,16 @@ export async function isRateLimited(
 
   if (client) {
     const rkey = RATE_LIMIT_KEY_PREFIX + key;
-    const count = await client.eval<[string], number>(INCR_SCRIPT, [rkey], [String(windowMs)]);
-    return count > limit;
+    try {
+      const count = await client.eval<[string], number>(INCR_SCRIPT, [rkey], [String(windowMs)]);
+      return count > limit;
+    } catch (err) {
+      // Redis 偶发失败 → 回退内存计数（绝不因限流后端异常影响登录等接口）
+      console.warn("[rate-limit] Redis 计数失败，回退内存:", (err as Error)?.message);
+    }
   }
 
-  // ---- 内存后端（单实例） ----
+  // ---- 内存后端（单实例 / Redis 不可用时兜底） ----
   const now = Date.now();
   const bucket = buckets.get(key);
 

@@ -42,6 +42,19 @@ export const sessionRoot = ROOTS.auth;
 export const allUserRoots: readonly (readonly string[])[] = Object.values(ROOTS);
 
 /**
+ * 身份敏感、切换时必须「先同步清空再重取」的查询键。
+ * 这类数据直接渲染用户身份/私有内容，仅靠 invalidate（异步重取）会留下窗口期，
+ * 在重取完成前把上一个账号的信息展示出来。所以先在内存里同步置空（游客态），再触发重取。
+ * Colada 1.x 无 removeQueries，用 setQueryData 同步覆盖成空值达到"立即不可读"的效果。
+ */
+export const identityQueryKeys: ReadonlyArray<{ key: readonly string[]; empty: unknown }> = [
+  { key: ["nav"], empty: { user: null, categories: [] } },
+  { key: ["auth", "session"], empty: { user: null } },
+  { key: ["account"], empty: null },
+  { key: ["users"], empty: [] },
+];
+
+/**
  * 查询失败时退回空值而不是让 SSR 抛 500（错误对象也无法序列化进 payload）。
  * 页面已有空态兜底，与旧 useAsyncData 行为一致。
  */

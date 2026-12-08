@@ -357,16 +357,55 @@ function errorMessage(error: unknown, fallback: string): string {
 
 async function handleCreate(data: LinkFormData) {
   submitting.value = true;
+  const tempId = `optimistic-${Date.now()}`;
+  const now = new Date().toISOString();
+  const cat = writableCategories.value.find((c) => c.id === data.categoryId);
+  const tempRow: LinkType = {
+    id: tempId,
+    title: data.title || data.url,
+    url: data.url,
+    altUrl: data.altUrl || null,
+    description: data.description || null,
+    favicon: data.favicon || null,
+    categoryId: data.categoryId,
+    userId: user.value?.id ?? "",
+    isPrivate: data.isPrivate,
+    isHidden: false,
+    isPinned: data.isPinned ?? false,
+    sortOrder: -1,
+    status: "active",
+    createdAt: now,
+    updatedAt: now,
+    category: cat ? { id: cat.id, name: cat.name, icon: cat.icon ?? null } : undefined,
+  };
+  // 乐观：先插入临时行（置顶优先，非置顶追加）
+  queryCache.setQueryData<{ data: LinkType[]; total: number }>(qk.homeLinks(), (old) => {
+    if (!old) return { data: [tempRow], total: 1 };
+    return { ...old, data: [tempRow, ...old.data], total: old.total + 1 };
+  });
+  formOpen.value = false;
+
   try {
-    await $fetch("/api/links", { method: "POST", body: data });
+    const created = await $fetch<LinkType>("/api/links", { method: "POST", body: data });
+    // 用真实行替换临时行
+    queryCache.setQueryData<{ data: LinkType[]; total: number }>(qk.homeLinks(), (old) => {
+      if (!old) return old as never;
+      return {
+        ...old,
+        data: old.data.map((l) => (l.id === tempId ? { ...created, category: created.category ?? tempRow.category } : l)),
+      };
+    });
     toast.success("链接已创建");
-    formOpen.value = false;
-    // 失效 links 根（覆盖 homeLinks）+ nav（分类计数变化）+ dashboard 统计
-    await queryCache.invalidateQueries({ key: ["links"] });
+    // 分类计数 / 统计变化：失效 nav + dashboard 根
     await queryCache.invalidateQueries({ key: ["nav"] });
     await queryCache.invalidateQueries({ key: ["dashboard"] });
     notify("Link");
   } catch (error) {
+    // 失败移除临时行
+    queryCache.setQueryData<{ data: LinkType[]; total: number }>(qk.homeLinks(), (old) => {
+      if (!old) return old as never;
+      return { ...old, data: old.data.filter((l) => l.id !== tempId), total: Math.max(0, old.total - 1) };
+    });
     toast.error(errorMessage(error, "创建失败"));
   } finally {
     submitting.value = false;

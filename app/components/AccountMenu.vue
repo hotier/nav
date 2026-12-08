@@ -1,5 +1,5 @@
 <template>
-  <UPopover :content="{ side: 'top', align: 'start', sideOffset: 8 }">
+  <UPopover v-model:open="menuOpen" :content="{ side: 'top', align: 'start', sideOffset: 8 }">
     <!-- 触发器：头像/游客图标 + 名称 + 展开指示 -->
     <button
       type="button"
@@ -83,7 +83,7 @@
             v-if="user"
             type="button"
             class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm text-error transition-colors hover:bg-error/10"
-            @click="onSignOut"
+            @click="requestSignOut"
           >
             <UIcon name="i-lucide-log-out" class="h-4 w-4 shrink-0" />
             <span class="flex-1 text-left">退出登录</span>
@@ -101,6 +101,16 @@
       </div>
     </template>
   </UPopover>
+
+  <!-- 退出登录确认 -->
+  <ConfirmDialog
+    :open="signOutConfirmOpen"
+    title="退出登录"
+    confirm-label="退出登录"
+    :impact="['退出后需要重新登录才能使用账号功能']"
+    @update:open="(v) => { if (!v) signOutConfirmOpen = false }"
+    @confirm="confirmSignOut"
+  />
 </template>
 
 <script setup lang="ts">
@@ -113,6 +123,9 @@ const emit = defineEmits<{ signOut: [] }>();
 const router = useRouter();
 const { theme, setTheme } = useTheme();
 const toast = useAppToast();
+
+const menuOpen = ref(false);
+const signOutConfirmOpen = ref(false);
 
 const initials = computed(() => {
   const source = props.user?.name || props.user?.email || "U";
@@ -139,7 +152,14 @@ function onSelect(to: string) {
   router.push(to);
 }
 
-function onSignOut() {
+function requestSignOut() {
+  // 先收起账号菜单，再弹确认框
+  menuOpen.value = false;
+  signOutConfirmOpen.value = true;
+}
+
+function confirmSignOut() {
+  signOutConfirmOpen.value = false;
   emit("signOut");
 }
 </script>

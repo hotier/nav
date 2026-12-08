@@ -102,7 +102,7 @@ import type { Category, SessionUser } from "~~/shared/types";
 const route = useRoute();
 const router = useRouter();
 const requestFetch = useRequestFetch();
-const queryCache = useQueryCache();
+const { clearIdentityCaches } = useIdentityCache();
 const { fetch: refreshUserSession } = useUserSession();
 
 const { data: nav } = useQuery({
@@ -154,10 +154,11 @@ async function signOut() {
   } catch {
     // 服务端已失效也继续清理本地状态
   }
-  // 登出后清空所有按身份隔离的查询缓存（不止 nav），并立即刷新会话状态，
-  // 避免左下角短暂仍显示上一个已退出账号。
+  // 登出后立即同步清空身份敏感缓存（nav/session/account/users），再触发重取，
+  // 避免左下角或页面短暂仍显示上一个已退出账号的信息。
   await refreshUserSession();
-  await queryCache.invalidateQueries({ key: allUserRoots });
-  router.push("/");
+  await clearIdentityCaches();
+  // 前台退出：留在公开页面即可，不强制跳登录页；仅在需要时回到首页（原地不重复导航）
+  if (route.path !== "/") router.push("/");
 }
 </script>

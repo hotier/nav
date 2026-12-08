@@ -280,6 +280,11 @@ const { data: users, status } = useQuery({
 const pending = computed(() => status.value === "pending");
 const refreshUsers = () => queryCache.invalidateQueries({ key: ["users"] });
 
+/** 直接改用户列表缓存（乐观更新 / 回滚用） */
+function setUsersCache(mutator: (list: UserRow[]) => UserRow[]) {
+  queryCache.setQueryData<UserRow[]>(qk.users(), (old) => mutator(old ?? []));
+}
+
 const userRows = computed(() => users.value ?? []);
 const submitting = ref(false);
 
@@ -356,8 +361,23 @@ function openCreate() {
 
 async function handleCreate() {
   submitting.value = true;
+  const tempId = `optimistic-${Date.now()}`;
+  const tempRow: UserRow & { [k: string]: unknown } = {
+    id: tempId,
+    name: createForm.name.trim() || createForm.username.trim(),
+    email: createForm.email.trim(),
+    username: createForm.username.trim(),
+    image: null,
+    role: createForm.role,
+    isSystemAdmin: false,
+    createdAt: new Date().toISOString(),
+    _count: { links: 0 },
+  };
+  // 乐观：先插入临时行
+  setUsersCache((list) => [tempRow as UserRow, ...list]);
+  createOpen.value = false;
   try {
-    await $fetch("/api/users", {
+    const created = await $fetch<UserRow>("/api/users", {
       method: "POST",
       body: {
         username: createForm.username.trim(),
@@ -367,11 +387,13 @@ async function handleCreate() {
         role: createForm.role,
       },
     });
+    // 用真实行替换临时行
+    setUsersCache((list) => list.map((u) => (u.id === tempId ? { ...created } : u)));
     toast.success("用户已创建");
-    createOpen.value = false;
-    await refreshUsers();
     notify("User");
   } catch (error) {
+    // 失败移除临时行
+    setUsersCache((list) => list.filter((u) => u.id !== tempId));
     toast.error(errorMessage(error, "创建失败"));
   } finally {
     submitting.value = false;
@@ -379,12 +401,14 @@ async function handleCreate() {
 }
 
 async function changeRole(row: UserRow, role: "admin" | "user") {
+  const prevRole = row.role;
+  setUsersCache((list) => list.map((u) => (u.id === row.id ? { ...u, role } : u)));
   try {
     await $fetch(`/api/users/${row.id}`, { method: "PATCH", body: { role } });
     toast.success(role === "admin" ? "已设为管理员" : "已设为普通用户");
-    await refreshUsers();
     notify("User");
   } catch (error) {
+    setUsersCache((list) => list.map((u) => (u.id === row.id ? { ...u, role: prevRole } : u)));
     toast.error(errorMessage(error, "操作失败"));
   }
 }
@@ -443,13 +467,17 @@ async function confirmDelete() {
   const target = deleteTarget.value;
   if (!target) return;
   submitting.value = true;
+  const snapshot = users.value ?? [];
+  // 乐观：先移除
+  setUsersCache((list) => list.filter((u) => u.id !== target.id));
+  deleteTarget.value = null;
   try {
     await $fetch(`/api/users/${target.id}`, { method: "DELETE" });
     toast.success("用户已删除");
-    deleteTarget.value = null;
-    await refreshUsers();
     notify("User");
   } catch (error) {
+    // 失败恢复
+    queryCache.setQueryData<UserRow[]>(qk.users(), snapshot);
     toast.error(errorMessage(error, "删除失败"));
   } finally {
     submitting.value = false;

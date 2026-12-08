@@ -15,7 +15,6 @@ import { dirname, join } from "node:path";
 import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
 import { migrate } from "drizzle-orm/neon-http/migrator";
-import crypto from "node:crypto";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 

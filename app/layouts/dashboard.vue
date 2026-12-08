@@ -119,7 +119,10 @@ const router = useRouter();
 const requestFetch = useRequestFetch();
 const queryCache = useQueryCache();
 const toast = useAppToast();
+const { user: sessionUser } = useUserSession();
 
+// 会话用户：以 useUserSession（cookie 反射）为主来源，避免 Colada session 查询在切换/登录跳转瞬间的竞态，
+// /api/auth/session 作为兜底补全字段。
 const { data: sessionData } = useQuery({
   key: qk.session(),
   query: () =>
@@ -129,7 +132,9 @@ const { data: sessionData } = useQuery({
     ),
 });
 
-const user = computed(() => sessionData.value?.user ?? null);
+const user = computed<SessionUser | null>(
+  () => (sessionUser.value as SessionUser | null) ?? sessionData.value?.user ?? null,
+);
 const isAdmin = computed(() => user.value?.role === "admin");
 
 const mobileOpen = ref(false);

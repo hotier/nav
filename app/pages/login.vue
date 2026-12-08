@@ -177,7 +177,7 @@ useHead({ title: "登录" });
 
 const toast = useAppToast();
 const { fetch: refreshUserSession } = useUserSession();
-const queryCache = useQueryCache();
+const { clearIdentityCaches } = useIdentityCache();
 
 const route = useRoute();
 const callbackUrl = computed(() => {
@@ -275,10 +275,9 @@ async function handleSubmit() {
         body: { username: username.value, password: password.value },
       });
       toast.success("登录成功");
-      // 登录成功后：先刷新会话，再清空所有按身份隔离的查询缓存。
-      // 否则左下角账号信息（nav）、链接/分类等仍显示未登录或上一个账号的旧数据。
+      // 登录成功后：反射会话 → 立即同步清空旧身份缓存（杜绝上一个账号信息残留）→ 再触发重取。
       await refreshUserSession();
-      await queryCache.invalidateQueries({ key: allUserRoots });
+      await clearIdentityCaches();
       await navigateTo(callbackUrl.value);
     } else {
       await $fetch("/api/auth/register", {

@@ -257,7 +257,18 @@ const { data, status } = useQuery({
 });
 
 const rows = computed<AuditLog[]>(() => data.value?.data ?? []);
-const total = computed(() => data.value?.total ?? 0);
+
+// 用最近一次有效的 total：翻页时新 key 会进入 pending、data 暂时是空初始值，
+// 若直接用 data.total 会瞬间归零导致页码器塌成只显示“1”。这里记住上次有效值。
+const knownTotal = ref(0);
+watch(
+  () => data.value,
+  (d) => {
+    if (d && typeof d.total === "number") knownTotal.value = d.total;
+  },
+  { immediate: true },
+);
+const total = computed(() => knownTotal.value);
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 
 /**

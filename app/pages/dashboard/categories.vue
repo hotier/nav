@@ -239,6 +239,39 @@ const { data: categories, status } = useQuery({
 const pending = computed(() => status.value === "pending");
 const refreshCategories = () => queryCache.invalidateQueries({ key: ["categories"] });
 
+/** 直接改分类树缓存（乐观更新 / 回滚用） */
+function setCategoriesCache(mutator: (list: Category[]) => Category[]) {
+  queryCache.setQueryData<Category[]>(qk.manageCategories(), (old) => mutator(old ?? []));
+}
+
+/** 递归移除指定 id 的分类（含其子树） */
+function removeCategoryById(list: Category[], id: string): Category[] {
+  return list
+    .filter((c) => c.id !== id)
+    .map((c) => (c.children?.length ? { ...c, children: removeCategoryById(c.children, id) } : c));
+}
+
+/** 递归就地更新指定 id 的分类字段 */
+function updateCategoryById(list: Category[], id: string, patch: Partial<Category>): Category[] {
+  return list.map((c) => {
+    if (c.id === id) return { ...c, ...patch };
+    if (c.children?.length) return { ...c, children: updateCategoryById(c.children, id, patch) };
+    return c;
+  });
+}
+
+/** 把分类挂到指定父（parentId 为 null 挂顶层） */
+function attachCategory(list: Category[], cat: Category, parentId: string | null): Category[] {
+  if (!parentId) return [cat, ...list];
+  return list.map((c) =>
+    c.id === parentId
+      ? { ...c, children: [...(c.children ?? []), cat] }
+      : c.children?.length
+        ? { ...c, children: attachCategory(c.children, cat, parentId) }
+        : c,
+  );
+}
+
 const topCategories = computed(() => (categories.value ?? []).filter((category) => !category.parentId));
 const childCount = computed(() =>
   topCategories.value.reduce((sum, category) => sum + (category.children?.length ?? 0), 0),
@@ -367,27 +400,58 @@ async function handleSubmit() {
   }
 
   submitting.value = true;
+  const snapshot = categories.value ?? [];
+  const body = {
+    name: form.name,
+    icon: form.icon || null,
+    parentId: form.parentId === "root" ? null : form.parentId,
+    isPublic: form.isPublic,
+    ...(isAdmin.value && editing.value ? { isHidden: form.isHidden } : {}),
+  };
+  const targetParentId = body.parentId;
+
   try {
-    const body = {
-      name: form.name,
-      icon: form.icon || null,
-      parentId: form.parentId === "root" ? null : form.parentId,
-      isPublic: form.isPublic,
-      ...(isAdmin.value && editing.value ? { isHidden: form.isHidden } : {}),
-    };
-
     if (editing.value) {
-      await $fetch(`/api/categories/${editing.value.id}`, { method: "PUT", body });
+      const id = editing.value.id;
+      const prevParentId = editing.value.parentId ?? null;
+      // 乐观：就地更新字段；若父分类变了，先摘除再挂到新父
+      setCategoriesCache((list) => {
+        if (prevParentId === targetParentId) return updateCategoryById(list, id, body as Partial<Category>);
+        const detached = removeCategoryById(list, id);
+        const moved: Category = { ...editing.value!, ...(body as Partial<Category>), children: editing.value!.children ?? [] };
+        return attachCategory(detached, moved, targetParentId);
+      });
+      formOpen.value = false;
+      await $fetch(`/api/categories/${id}`, { method: "PUT", body });
       toast.success("分类已更新");
+      notify("Category");
     } else {
-      await $fetch("/api/categories", { method: "POST", body });
+      const tempId = `optimistic-${Date.now()}`;
+      const tempCat: Category = {
+        id: tempId,
+        slug: null,
+        name: body.name,
+        icon: body.icon,
+        parentId: targetParentId,
+        isPublic: body.isPublic,
+        isHidden: false,
+        userId: currentUserId.value,
+        sortOrder: 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        children: [],
+      } as Category;
+      setCategoriesCache((list) => attachCategory(list, tempCat, targetParentId));
+      formOpen.value = false;
+      const created = await $fetch<Category>("/api/categories", { method: "POST", body });
+      // 用真实数据替换临时节点
+      setCategoriesCache((list) => updateCategoryById(list, tempId, { ...created, children: created.children ?? [] }));
       toast.success("分类已创建");
+      notify("Category");
     }
-
-    formOpen.value = false;
-    await refreshCategories();
-    notify("Category");
   } catch (error) {
+    // 失败回滚整棵树
+    queryCache.setQueryData<Category[]>(qk.manageCategories(), snapshot);
     toast.error(errorMessage(error, "保存失败"));
   } finally {
     submitting.value = false;
@@ -420,13 +484,16 @@ async function confirmDelete() {
   const category = deleteTarget.value;
   if (!category) return;
   deleting.value = true;
+  const snapshot = categories.value ?? [];
+  // 乐观：先从树里移除（含子分类）
+  setCategoriesCache((list) => removeCategoryById(list, category.id));
+  deleteTarget.value = null;
   try {
     await $fetch(`/api/categories/${category.id}`, { method: "DELETE" });
     toast.success("分类已删除");
-    deleteTarget.value = null;
-    await refreshCategories();
     notify("Category");
   } catch (error) {
+    queryCache.setQueryData<Category[]>(qk.manageCategories(), snapshot);
     toast.error(errorMessage(error, "删除失败"));
   } finally {
     deleting.value = false;

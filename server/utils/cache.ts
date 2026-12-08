@@ -63,15 +63,19 @@ export async function swr<T>(
         return JSON.parse(cached) as T;
       }
     } catch {
-      // 读缓存异常 → 当作 miss
+      // Redis 读异常 → 回退内存兜底（而非直接当 miss，避免连不通时每次都打 DB）
+      const mem = memGet(key);
+      if (mem && Date.now() - mem.ts < ttlMs) return mem.data as T;
     }
     const data = await fetchFn();
+    // 写 Redis 与内存双写；任一失败都不影响本次响应
+    memSet(key, data);
     try {
       await client.set(rkey, JSON.stringify(data), {
         ex: Math.max(1, Math.floor(ttlMs / 1000)),
       });
     } catch {
-      // 写缓存失败不影响本次响应
+      // 写 Redis 失败不影响本次响应
     }
     return data;
   }
