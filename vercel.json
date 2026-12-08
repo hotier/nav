@@ -1,4 +1,7 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nuxtjs",
   "installCommand": "pnpm install --registry=https://registry.npmjs.org",
+  "buildCommand": "pnpm build",
   "ignoreCommand": "bash ./scripts/vercel-ignore.sh"
 }
