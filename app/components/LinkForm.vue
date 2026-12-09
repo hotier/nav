@@ -277,19 +277,24 @@ function hostnameOf(target: string): string {
   }
 }
 
-/** 调识别接口；返回识别结果，失败返回 null（不阻塞保存） */
-async function recognize(target: string, timeoutMs: number): Promise<RecognizeResult | null> {
+/** 调识别接口；返回识别结果，失败返回 null（不阻塞保存）。
+ *  providers=false 时后端只用本地抓取+域名兜底，不调第三方（保存自动识别用，快且省配额）。 */
+async function recognize(
+  target: string,
+  timeoutMs: number,
+  providers = true
+): Promise<RecognizeResult | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch("/api/links/recognize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: target }),
+      body: JSON.stringify({ url: target, providers }),
       signal: controller.signal,
     });
     if (!res.ok) return null;
-    return (await res.json()) as Partial<LinkFormData>;
+    return (await res.json()) as RecognizeResult;
   } catch {
     return null;
   } finally {
@@ -310,11 +315,12 @@ async function handleSubmit() {
     return;
   }
 
-  // 仅新建时，且标题为空才自动识别（5 秒超时）；编辑直接提交，不覆盖用户输入
+  // 仅新建时，且标题为空才自动识别；保存路径只用本地抓取+域名兜底（providers=false），
+  // 不调第三方，既不拖长保存响应，也不消耗第三方配额。想抓境外站标题可点「重新识别」。
   if (!props.isEdit && !data.title) {
     isRecognizing.value = true;
     try {
-      const meta = await recognize(data.url, 5000);
+      const meta = await recognize(data.url, 8000, false);
       // 真标题优先；未识别到真实标题时用域名占位（不用完整 URL 当标题）
       const fallbackTitle = hostnameOf(data.url);
       emit("submit", {

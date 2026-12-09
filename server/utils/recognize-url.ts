@@ -15,6 +15,12 @@ interface RecognizedMeta {
 const REQUEST_TIMEOUT = 5000;
 /** 整体硬超时（ms）：覆盖「首次请求 + 协议回退重试」两次机会 */
 const TOTAL_TIMEOUT = 11000;
+/**
+ * 整次识别的总预算（ms）：从进入 recognizeUrl 到返回的硬上限。
+ * 本地抓取 + 各级第三方兜底共享这一个 deadline，每级只拿「剩余预算」，
+ * 避免慢站串行叠加（本地 11s + Microlink 8s + Jina 8s）拖到 20 多秒。
+ */
+const RECOGNIZE_TOTAL_BUDGET = 12000;
 /** 响应体最多下载 8MB，避免超大页面吃满内存 */
 const MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024;
 /** 只解析前 2MB：title/meta 必然在文档开头，后面的正文无需参与正则匹配 */
@@ -497,7 +503,8 @@ function pickDescription(candidates: string[], title: string): string {
  *  - 拿到的 title 仍要过 isUsableTitle，避免把反爬挑战页标题（如 "Just a moment"）当成结果。
  */
 
-/** 第三方单次请求超时（ms）：比本地抓取给更多时间，因为要等服务端渲染 */
+/** 第三方单次请求的**单级上限**（ms）：比本地抓取给更多时间，因为要等服务端渲染。
+ *  实际生效值 = min(本上限, 该级可用的剩余总预算)。 */
 const REMOTE_TIMEOUT = 8000;
 
 function pickRemoteTitle(candidate: unknown, description: unknown): {
@@ -509,15 +516,15 @@ function pickRemoteTitle(candidate: unknown, description: unknown): {
   return { title: isUsableTitle(t) ? t : "", description: d };
 }
 
-/** Microlink 归一化。返回 null 表示不可用（失败 / 限流 / 无有效标题）。 */
-async function fetchFromMicrolink(url: string): Promise<RecognizedMeta | null> {
+/** Microlink 归一化。timeoutMs 为本级可用超时。返回 null 表示不可用。 */
+async function fetchFromMicrolink(url: string, timeoutMs: number): Promise<RecognizedMeta | null> {
   const endpoint =
     "https://api.microlink.io/?meta=true&url=" + encodeURIComponent(url);
   const apiKey = useRuntimeConfig().microlinkApiKey?.trim();
   try {
     const res = await fetch(endpoint, {
       headers: apiKey ? { "x-api-key": apiKey } : {},
-      signal: AbortSignal.timeout(REMOTE_TIMEOUT),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return null;
     const body = (await res.json()) as {
@@ -535,8 +542,8 @@ async function fetchFromMicrolink(url: string): Promise<RecognizedMeta | null> {
   }
 }
 
-/** Jina Reader 归一化（强制 JSON 模式）。返回 null 表示不可用。 */
-async function fetchFromJina(url: string): Promise<RecognizedMeta | null> {
+/** Jina Reader 归一化（强制 JSON 模式）。timeoutMs 为本级可用超时。返回 null 表示不可用。 */
+async function fetchFromJina(url: string, timeoutMs: number): Promise<RecognizedMeta | null> {
   const endpoint = "https://r.jina.ai/" + url;
   const apiKey = useRuntimeConfig().jinaApiKey?.trim();
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -544,7 +551,7 @@ async function fetchFromJina(url: string): Promise<RecognizedMeta | null> {
   try {
     const res = await fetch(endpoint, {
       headers,
-      signal: AbortSignal.timeout(REMOTE_TIMEOUT),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return null;
     const body = (await res.json()) as {
@@ -561,12 +568,26 @@ async function fetchFromJina(url: string): Promise<RecognizedMeta | null> {
   }
 }
 
+/** 每级可用的剩余预算下限：低于该值就没必要再发请求了（发了也大概率被立即 abort） */
+const MIN_PROVIDER_BUDGET = 1500;
+
 /**
- * 依次尝试第三方服务，返回第一个有效结果。
- * 顺序可按需调整：Microlink 字段最全、免 key；Jina 对中文正文更友好、免 key。
+ * 依次尝试第三方服务，返回第一个有效结果。各级共享同一个 deadline，只拿剩余预算。
+ * 任一服务失败/超时/限流静默跳到下一级；剩余预算不足则直接停止。
+ * 顺序：Microlink（字段最全、免 key）→ Jina（中文正文友好、免 key）。
  */
-async function fetchFromRemoteProviders(url: string): Promise<RecognizedMeta | null> {
-  return (await fetchFromMicrolink(url)) ?? (await fetchFromJina(url)) ?? null;
+async function fetchFromRemoteProviders(
+  url: string,
+  deadline: number
+): Promise<RecognizedMeta | null> {
+  for (const provider of [fetchFromMicrolink, fetchFromJina]) {
+    const remaining = deadline - Date.now();
+    if (remaining < MIN_PROVIDER_BUDGET) return null;
+    const timeoutMs = Math.min(REMOTE_TIMEOUT, remaining);
+    const result = await provider(url, timeoutMs);
+    if (result?.title) return result;
+  }
+  return null;
 }
 
 /* ----------------------------------- 主流程 ---------------------------------- */
@@ -645,9 +666,20 @@ function parseMeta(html: string): { title: string; description: string } {
   return { title, description };
 }
 
+export interface RecognizeOptions {
+  /** 整次识别的总预算（ms），默认 RECOGNIZE_TOTAL_BUDGET。各级共享此 deadline。 */
+  timeoutMs?: number;
+  /**
+   * 是否启用第三方兜底（Microlink / Jina）。默认 true。
+   * 保存时的后台自动识别、批量导入等场景建议传 false：只用本地 + 域名兜底，
+   * 省第三方配额，也避免拖长保存响应。
+   */
+  providers?: boolean;
+}
+
 /**
  * 从目标 URL 的 HTML 中解析标题、描述；favicon 由 faviconsnap 中转生成。
- * 失败时标题回退为域名，description 为空（不抛异常）。
+ * 本地抓不到标题时按需降级到第三方服务，全部失败时 title 为空且标记 isFallback。
  *
  * 说明：这里刻意不使用 cheerio。cheerio 会连带引入 iconv-lite（GBK/Big5/
  * Shift_JIS 等编码表）与 whatwg-encoding，实测给 Serverless 页面包增加约
@@ -656,7 +688,10 @@ function parseMeta(html: string): { title: string; description: string } {
  * 编码问题本来也不靠 cheerio 解决：按 UTF-8 解成字符串后再解析，对 GBK 站点
  * 一样是乱码。这里取原始字节，由 detectCharset + TextDecoder 自行解码。
  */
-export async function recognizeUrl(url: string): Promise<RecognizedMeta> {
+export async function recognizeUrl(
+  url: string,
+  options: RecognizeOptions = {}
+): Promise<RecognizedMeta> {
   const cleanedUrl = cleanUrl(url);
   let parsedUrl: URL;
   try {
@@ -664,6 +699,11 @@ export async function recognizeUrl(url: string): Promise<RecognizedMeta> {
   } catch {
     return { title: "" };
   }
+
+  // 整次识别的硬 deadline：本地抓取 + 各级第三方共享，避免串行叠加超时。
+  const budget = options.timeoutMs ?? RECOGNIZE_TOTAL_BUDGET;
+  const deadline = Date.now() + budget;
+  const useProviders = options.providers !== false;
 
   // 跨用户共享缓存：同一 URL 的标题/描述基本不变。
   // 仅 Redis 模式生效；缓存错误一律吞掉，回退到真实抓取。
@@ -679,9 +719,14 @@ export async function recognizeUrl(url: string): Promise<RecognizedMeta> {
     }
   }
 
+  // 本地抓取也受总预算约束：取 min(本地固有超时, 剩余预算)，至少留 1s。
+  const localTimeout = Math.max(
+    1000,
+    Math.min(TOTAL_TIMEOUT, deadline - Date.now())
+  );
   const html = await withTimeout(
     fetchHtmlWithFallback(cleanedUrl, parsedUrl),
-    TOTAL_TIMEOUT
+    localTimeout
   );
   let parsed = { title: "", description: "" };
   try {
@@ -690,10 +735,10 @@ export async function recognizeUrl(url: string): Promise<RecognizedMeta> {
     // 解析异常（畸形 HTML / 超大 JSON-LD 等）不应影响接口，按未取到处理
   }
 
-  // 本地没拿到真实标题 → 依次尝试第三方服务兜底（Microlink → Jina）。
-  // 每级失败/限流/超时都静默跳过，全部失败再退回域名兜底。
-  if (!parsed.title) {
-    const remote = await fetchFromRemoteProviders(cleanedUrl);
+  // 本地没拿到真实标题 → 若启用第三方，用「剩余预算」依次尝试 Microlink → Jina。
+  // 每级失败/限流/超时静默跳过；整体受同一 deadline 封顶，全部失败再退回域名兜底。
+  if (!parsed.title && useProviders) {
+    const remote = await fetchFromRemoteProviders(cleanedUrl, deadline);
     if (remote?.title) {
       parsed = { title: remote.title, description: remote.description ?? "" };
     }

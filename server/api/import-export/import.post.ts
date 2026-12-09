@@ -117,7 +117,9 @@ async function fetchMetadataForImported(userId: string, categoryId: string, amou
     const batch = pending.slice(i, i + concurrency);
     await Promise.allSettled(
       batch.map(async (link) => {
-        const meta = await recognizeUrl(link.url);
+        // 批量导入只为补 description/favicon，不调第三方（providers=false），
+        // 避免整批导入被境外站拖慢、也省第三方配额。
+        const meta = await recognizeUrl(link.url, { providers: false });
         if (!meta.title) return; // 抓取失败
 
         const updates: { description?: string; favicon?: string } = {};
