@@ -667,7 +667,9 @@ function parseMeta(html: string): { title: string; description: string } {
       meta.get("og:description") ?? "",
       meta.get("twitter:description") ?? "",
       ld.description,
-      extractFirstParagraph(scope),
+      // 正文首段兜底必须扫全文 clean（body 在 head 之外）：
+      // scope 默认是 head，<p> 不在其中，用 scope 会永远取不到正文段落。
+      extractFirstParagraph(clean),
     ],
     title
   );
@@ -773,7 +775,7 @@ export async function recognizeUrl(
 
   // 仅需要 favicon、不需要页面信息 → 直接拼 URL，零抓取。
   if (!needFetch) {
-    return { title: want.has("title") ? "" : undefined, favicon: buildFaviconProxyUrl(cleanedUrl) };
+    return { title: "", favicon: buildFaviconProxyUrl(cleanedUrl) };
   }
 
   // 本地抓取也受总预算约束：取 min(本地固有超时, 剩余预算)，至少留 1s。
@@ -792,13 +794,17 @@ export async function recognizeUrl(
     // 解析异常（畸形 HTML / 超大 JSON-LD 等）不应影响接口，按未取到处理
   }
 
-  // 本地没拿到真实标题 → 若启用第三方，用「剩余预算」依次尝试 Microlink → Jina。
+  // 本地没拿全所需信息 → 若启用第三方，用「剩余预算」依次尝试 Microlink → Jina。
   // 每级失败/限流/超时静默跳过；整体受同一 deadline 封顶，全部失败再退回域名兜底。
-  // 仅当需要 title 时才触发第三方（description 单独缺时不值得再抓一次页面）。
-  if (needTitle && !parsed.title && useProviders) {
+  // 触发条件：需要 title 且本地 title 为空，或需要 description 且本地描述为空。
+  // （一次第三方调用同时返回 title+description，两边只补空字段，不会多抓一次。）
+  const titleMissing = needTitle && !parsed.title;
+  const descMissing = needDesc && !parsed.description;
+  if ((titleMissing || descMissing) && useProviders) {
     const remote = await fetchFromRemoteProviders(cleanedUrl, deadline);
-    if (remote?.title) {
-      parsed = { title: remote.title, description: remote.description || parsed.description };
+    if (remote) {
+      if (titleMissing && remote.title) parsed.title = remote.title;
+      if (descMissing && remote.description) parsed.description = remote.description;
     }
   }
 
