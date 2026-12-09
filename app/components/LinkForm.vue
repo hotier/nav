@@ -277,20 +277,15 @@ function hostnameOf(target: string): string {
   }
 }
 
-/** 调识别接口；返回识别结果，失败返回 null（不阻塞保存）。
- *  providers=false 时后端只用本地抓取+域名兜底，不调第三方（保存自动识别用，快且省配额）。 */
-async function recognize(
-  target: string,
-  timeoutMs: number,
-  providers = true
-): Promise<RecognizeResult | null> {
+/** 调识别接口；返回识别结果，失败返回 null（不阻塞保存）。 */
+async function recognize(target: string, timeoutMs: number): Promise<RecognizeResult | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch("/api/links/recognize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: target, providers }),
+      body: JSON.stringify({ url: target }),
       signal: controller.signal,
     });
     if (!res.ok) return null;
@@ -300,6 +295,47 @@ async function recognize(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** 是否还有「需要识别但为空」的字段：标题（必填）、描述、图标。
+ *  三者都已有内容时无需请求识别接口。 */
+function needsRecognize(): boolean {
+  return !title.value.trim() || !description.value.trim() || !favicon.value.trim();
+}
+
+/**
+ * 统一识别填充逻辑：保存自动识别 与 手动点击识别 共用同一条链路
+ * （都走完整兜底 providers=true）。
+ * 只补空缺字段，绝不覆盖用户已填内容。返回本次实际填充了哪些字段。
+ */
+async function recognizeAndFill(target: string, timeoutMs: number): Promise<string[]> {
+  const meta = await recognize(target, timeoutMs);
+  if (!meta) return [];
+  const filled: string[] = [];
+  if (!title.value.trim()) {
+    if (!meta.isFallback && meta.title) {
+      // 抓到真实标题
+      title.value = meta.title;
+      filled.push("标题");
+    } else {
+      // 未识别到真实标题：用域名占位，并明确提示这是兜底而非识别结果
+      const fallback = hostnameOf(target);
+      if (fallback) {
+        title.value = fallback;
+        filled.push("标题（未识别到，已用域名占位）");
+      }
+    }
+  }
+  if (!description.value.trim() && meta.description) {
+    description.value = meta.description;
+    filled.push("描述");
+  }
+  if (!favicon.value.trim() && meta.favicon) {
+    favicon.value = meta.favicon;
+    faviconBroken.value = false;
+    filled.push("图标");
+  }
+  return filled;
 }
 
 async function handleSubmit() {
@@ -315,20 +351,17 @@ async function handleSubmit() {
     return;
   }
 
-  // 仅新建时，且标题为空才自动识别；保存路径只用本地抓取+域名兜底（providers=false），
-  // 不调第三方，既不拖长保存响应，也不消耗第三方配额。想抓境外站标题可点「重新识别」。
-  if (!props.isEdit && !data.title) {
+  // 与手动识别同一链路：仅在「有必填/待识别项为空」时才请求，已填则跳过不重复请求。
+  // 若标题为空会走完整兜底链尝试拿真实标题；只补空字段，不覆盖已填内容。
+  if (needsRecognize()) {
     isRecognizing.value = true;
     try {
-      const meta = await recognize(data.url, 8000, false);
-      // 真标题优先；未识别到真实标题时用域名占位（不用完整 URL 当标题）
-      const fallbackTitle = hostnameOf(data.url);
-      emit("submit", {
-        ...data,
-        title: meta && !meta.isFallback && meta.title ? meta.title : fallbackTitle,
-        description: data.description || meta?.description || "",
-        favicon: data.favicon || meta?.favicon || "",
-      });
+      await recognizeAndFill(data.url, 25000);
+      data.title = title.value.trim();
+      data.description = description.value.trim();
+      data.favicon = favicon.value.trim();
+      if (!data.title) data.title = hostnameOf(data.url); // 标题必填：兜底用域名，绝不空
+      emit("submit", data);
     } finally {
       isRecognizing.value = false;
     }
@@ -354,47 +387,27 @@ async function handleUrlBlur() {
   }
 }
 
-async function handleRecognize() {  url.value = cleanUrl(url.value);
+async function handleRecognize() {
+  url.value = cleanUrl(url.value);
   if (!url.value) {
     toast.error("请先填写 URL");
+    return;
+  }
+  // 所有识别项都已填写 → 不重复请求
+  if (!needsRecognize()) {
+    toast.info("标题、描述、图标都已填写，无需识别");
     return;
   }
 
   isRecognizing.value = true;
   try {
-    // 识别涉及外部抓取（服务端硬超时 12s），给足 25s 避免误报超时
-    const meta = await recognize(url.value, 25000);
-    if (!meta) {
+    // 识别涉及外部抓取（服务端总预算 12s），给足 25s 避免误报超时
+    const filled = await recognizeAndFill(url.value, 25000);
+    if (filled.length === 0) {
       toast.error("识别失败，请手动填写");
       return;
     }
-    // 只补空缺字段，不覆盖用户已输入的内容
-    const filled: string[] = [];
-    if (!title.value.trim()) {
-      if (!meta.isFallback && meta.title) {
-        // 抓到真实标题
-        title.value = meta.title;
-        filled.push("标题");
-      } else {
-        // 未识别到真实标题：用域名占位，并明确提示这是兜底而非识别结果
-        const fallback = hostnameOf(url.value);
-        if (fallback) {
-          title.value = fallback;
-          filled.push("标题（未识别到，已用域名占位）");
-        }
-      }
-    }
-    if (!description.value.trim() && meta.description) {
-      description.value = meta.description;
-      filled.push("描述");
-    }
-    if (!favicon.value.trim() && meta.favicon) {
-      favicon.value = meta.favicon;
-      faviconBroken.value = false;
-      filled.push("图标");
-    }
-    if (filled.length) toast.success(`已识别并填入${filled.join("、")}`);
-    else toast.info("识别完成，但所有字段都已填写，未做改动");
+    toast.success(`已识别并填入${filled.join("、")}`);
   } finally {
     isRecognizing.value = false;
   }

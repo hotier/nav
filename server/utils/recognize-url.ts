@@ -610,6 +610,15 @@ function buildFaviconProxyUrl(url: string): string {
 }
 
 /**
+ * 识别结果缓存结构版本号。
+ * 旧版本曾把「抓不到时的域名兜底」当 title 写入缓存（且无 isFallback 字段），
+ * 新代码的命中判断无法把这种旧脏数据与真实标题区分，会让生产环境持续回填域名。
+ * 版本号并入缓存键：bump 后旧键自然全部失效，一次性清掉历史脏缓存；
+ * 今后调整缓存结构同样 bump 此值即可安全作废旧数据。
+ */
+const RECOG_CACHE_VERSION = "v2";
+
+/**
  * 缓存键用「规范化后的完整 URL」：同一站点的不同页面标题/描述不同，
  * 只按域名缓存会让整站所有链接共用首页标题。
  */
@@ -619,7 +628,7 @@ function buildCacheKey(parsed: URL): string {
   for (const key of [...u.searchParams.keys()]) {
     if (TRACKING_PARAM_RE.test(key)) u.searchParams.delete(key);
   }
-  return u.toString().replace(/\/+$/, "") || u.toString();
+  return `${RECOG_CACHE_VERSION}:` + (u.toString().replace(/\/+$/, "") || u.toString());
 }
 
 /** 从 HTML 里解析标题与描述（多级兜底）。 */
@@ -712,8 +721,15 @@ export async function recognizeUrl(
   if (client) {
     try {
       const cached = await client.get<RecognizedMeta>(cacheKey);
-      // 只信任有「真实标题」的缓存：favicon 是无条件生成的，域名兜底也不能作为命中依据
-      if (cached && cached.title && !cached.isFallback) return cached;
+      // 只信任有「真实标题」的缓存：favicon 是无条件生成的，域名兜底也不能作为命中依据。
+      // 双保险：即便键已被版本号隔离，仍拒绝「title 恰好等于域名」的脏缓存
+      // （旧逻辑把域名当标题写入的遗留数据，防止任何旧键/手写污染漏网）。
+      const host = parsedUrl.hostname.replace(/^www\./i, "").toLowerCase();
+      const cachedTitleIsHost =
+        !!cached?.title && cached.title.trim().toLowerCase() === host;
+      if (cached && cached.title && !cached.isFallback && !cachedTitleIsHost) {
+        return cached;
+      }
     } catch {
       // 忽略缓存异常，走真实抓取
     }
