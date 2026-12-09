@@ -267,6 +267,7 @@ function snapshot(): LinkFormData {
 
 /** 识别接口返回：meta 字段 + 是否仅为域名兜底 */
 type RecognizeResult = Partial<LinkFormData> & { isFallback?: boolean };
+type RecognizeField = "title" | "description" | "favicon";
 
 /** 取 URL 的主机名（去掉 www.），用于标题兜底占位 */
 function hostnameOf(target: string): string {
@@ -277,15 +278,29 @@ function hostnameOf(target: string): string {
   }
 }
 
-/** 调识别接口；返回识别结果，失败返回 null（不阻塞保存）。 */
-async function recognize(target: string, timeoutMs: number): Promise<RecognizeResult | null> {
+/** 当前表单里「为空、需要识别」的字段集合。
+ *  标题为必填；描述、图标为空时也算待识别。已填的字段不请求、不覆盖。 */
+function missingFields(): RecognizeField[] {
+  const fields: RecognizeField[] = [];
+  if (!title.value.trim()) fields.push("title");
+  if (!description.value.trim()) fields.push("description");
+  if (!favicon.value.trim()) fields.push("favicon");
+  return fields;
+}
+
+/** 调识别接口；只请求缺失字段，返回识别结果，失败返回 null（不阻塞保存）。 */
+async function recognize(
+  target: string,
+  timeoutMs: number,
+  fields: RecognizeField[]
+): Promise<RecognizeResult | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch("/api/links/recognize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: target }),
+      body: JSON.stringify({ url: target, fields }),
       signal: controller.signal,
     });
     if (!res.ok) return null;
@@ -297,22 +312,19 @@ async function recognize(target: string, timeoutMs: number): Promise<RecognizeRe
   }
 }
 
-/** 是否还有「需要识别但为空」的字段：标题（必填）、描述、图标。
- *  三者都已有内容时无需请求识别接口。 */
-function needsRecognize(): boolean {
-  return !title.value.trim() || !description.value.trim() || !favicon.value.trim();
-}
-
 /**
  * 统一识别填充逻辑：保存自动识别 与 手动点击识别 共用同一条链路
  * （都走完整兜底 providers=true）。
- * 只补空缺字段，绝不覆盖用户已填内容。返回本次实际填充了哪些字段。
+ * 只请求「为空」的字段，只填这些字段，绝不覆盖用户已填内容。
+ * 返回本次实际填充了哪些字段（用于提示）。
  */
 async function recognizeAndFill(target: string, timeoutMs: number): Promise<string[]> {
-  const meta = await recognize(target, timeoutMs);
+  const missing = missingFields();
+  if (missing.length === 0) return [];
+  const meta = await recognize(target, timeoutMs, missing);
   if (!meta) return [];
   const filled: string[] = [];
-  if (!title.value.trim()) {
+  if (missing.includes("title") && !title.value.trim()) {
     if (!meta.isFallback && meta.title) {
       // 抓到真实标题
       title.value = meta.title;
@@ -326,11 +338,11 @@ async function recognizeAndFill(target: string, timeoutMs: number): Promise<stri
       }
     }
   }
-  if (!description.value.trim() && meta.description) {
+  if (missing.includes("description") && !description.value.trim() && meta.description) {
     description.value = meta.description;
     filled.push("描述");
   }
-  if (!favicon.value.trim() && meta.favicon) {
+  if (missing.includes("favicon") && !favicon.value.trim() && meta.favicon) {
     favicon.value = meta.favicon;
     faviconBroken.value = false;
     filled.push("图标");
@@ -351,9 +363,9 @@ async function handleSubmit() {
     return;
   }
 
-  // 与手动识别同一链路：仅在「有必填/待识别项为空」时才请求，已填则跳过不重复请求。
-  // 若标题为空会走完整兜底链尝试拿真实标题；只补空字段，不覆盖已填内容。
-  if (needsRecognize()) {
+  // 与手动识别同一链路：仅为「为空」的字段发请求，已填字段不请求、不覆盖。
+  // 若标题为空会走完整兜底链尝试拿真实标题。
+  if (missingFields().length > 0) {
     isRecognizing.value = true;
     try {
       await recognizeAndFill(data.url, 25000);
@@ -394,7 +406,7 @@ async function handleRecognize() {
     return;
   }
   // 所有识别项都已填写 → 不重复请求
-  if (!needsRecognize()) {
+  if (missingFields().length === 0) {
     toast.info("标题、描述、图标都已填写，无需识别");
     return;
   }

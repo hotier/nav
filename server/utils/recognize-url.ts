@@ -680,10 +680,32 @@ export interface RecognizeOptions {
   timeoutMs?: number;
   /**
    * 是否启用第三方兜底（Microlink / Jina）。默认 true。
-   * 保存时的后台自动识别、批量导入等场景建议传 false：只用本地 + 域名兜底，
-   * 省第三方配额，也避免拖长保存响应。
    */
   providers?: boolean;
+  /**
+   * 只识别这些字段（按需取），缺省则全取（title+description+favicon）。
+   * - 含 title/description 才抓页面（两者来自同一次解析，抓一次即可）。
+   * - 只要 favicon 时**完全不抓页面**，直接拼 faviconsnap URL，零抓取成本。
+   * 返回结果也只包含请求的字段，避免为拿标题把描述/图标也一并算出来。
+   */
+  fields?: Array<"title" | "description" | "favicon">;
+}
+
+/**
+ * 按需裁剪返回字段：只保留调用方请求的字段。
+ * title 为必填 string，未请求时给出空串（前端不会读它）。
+ */
+function projectFields(
+  full: RecognizedMeta,
+  needTitle: boolean,
+  needDesc: boolean,
+  needFavicon: boolean
+): RecognizedMeta {
+  const out: RecognizedMeta = { title: needTitle ? full.title : "" };
+  if (needDesc) out.description = full.description;
+  if (needFavicon) out.favicon = full.favicon;
+  if (needTitle && full.isFallback) out.isFallback = true;
+  return out;
 }
 
 /**
@@ -714,10 +736,22 @@ export async function recognizeUrl(
   const deadline = Date.now() + budget;
   const useProviders = options.providers !== false;
 
+  // 按需取字段：缺省全取。只有需要 title/description 时才抓页面；
+  // 只要 favicon 时零抓取（直接拼 faviconsnap URL）。
+  const want = options.fields
+    ? new Set(options.fields)
+    : new Set(["title", "description", "favicon"] as const);
+  const needTitle = want.has("title");
+  const needDesc = want.has("description");
+  const needFavicon = want.has("favicon");
+  const needFetch = needTitle || needDesc;
+
   // 跨用户共享缓存：同一 URL 的标题/描述基本不变。
   // 仅 Redis 模式生效；缓存错误一律吞掉，回退到真实抓取。
+  // 缓存里存的是完整结果（title+description+favicon），命中后按需裁剪返回。
   const client = getRedis();
   const cacheKey = RECOG_CACHE_PREFIX + buildCacheKey(parsedUrl);
+  let cachedFull: RecognizedMeta | null = null;
   if (client) {
     try {
       const cached = await client.get<RecognizedMeta>(cacheKey);
@@ -728,11 +762,18 @@ export async function recognizeUrl(
       const cachedTitleIsHost =
         !!cached?.title && cached.title.trim().toLowerCase() === host;
       if (cached && cached.title && !cached.isFallback && !cachedTitleIsHost) {
-        return cached;
+        cachedFull = cached;
       }
     } catch {
       // 忽略缓存异常，走真实抓取
     }
+    // 命中缓存：无需抓页面，按需裁剪返回
+    if (cachedFull) return projectFields(cachedFull, needTitle, needDesc, needFavicon);
+  }
+
+  // 仅需要 favicon、不需要页面信息 → 直接拼 URL，零抓取。
+  if (!needFetch) {
+    return { title: want.has("title") ? "" : undefined, favicon: buildFaviconProxyUrl(cleanedUrl) };
   }
 
   // 本地抓取也受总预算约束：取 min(本地固有超时, 剩余预算)，至少留 1s。
@@ -753,10 +794,11 @@ export async function recognizeUrl(
 
   // 本地没拿到真实标题 → 若启用第三方，用「剩余预算」依次尝试 Microlink → Jina。
   // 每级失败/限流/超时静默跳过；整体受同一 deadline 封顶，全部失败再退回域名兜底。
-  if (!parsed.title && useProviders) {
+  // 仅当需要 title 时才触发第三方（description 单独缺时不值得再抓一次页面）。
+  if (needTitle && !parsed.title && useProviders) {
     const remote = await fetchFromRemoteProviders(cleanedUrl, deadline);
     if (remote?.title) {
-      parsed = { title: remote.title, description: remote.description ?? "" };
+      parsed = { title: remote.title, description: remote.description || parsed.description };
     }
   }
 
@@ -768,7 +810,8 @@ export async function recognizeUrl(
 
   // 关键修复：抓到真实标题才回填 title；否则 title 置空并用 isFallback 标记，
   // 交给前端决定是否展示「域名」为占位，避免把域名当成标题直接存库/回填。
-  const result: RecognizedMeta = {
+  // 缓存永远存完整结果（便于不同 fields 组合复用），实际返回按需裁剪。
+  const full: RecognizedMeta = {
     title: parsed.title,
     description: parsed.description || undefined,
     favicon: favicon || undefined,
@@ -777,7 +820,7 @@ export async function recognizeUrl(
 
   if (client) {
     try {
-      await client.set(cacheKey, JSON.stringify(result), {
+      await client.set(cacheKey, JSON.stringify(full), {
         ex: weak ? CACHE_TTL_WEAK : CACHE_TTL_HIT,
       });
     } catch {
@@ -785,5 +828,5 @@ export async function recognizeUrl(
     }
   }
 
-  return result;
+  return projectFields(full, needTitle, needDesc, needFavicon);
 }
