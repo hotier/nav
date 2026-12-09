@@ -64,15 +64,26 @@ let glass: { destroy: () => void; ready?: Promise<unknown> } | null = null;
 
 /** 环形菜单展开时隐藏玻璃壳，收起时显示 */
 const wheelOpen = ref(false);
+/**
+ * 引擎尚未 mount 时用户就点了「+」：先记下意图。
+ * 这样按钮一出现即可点（哪怕引擎/玻璃还在初始化），mount 完成后立即补展开，
+ * 消除「未渲染出来前点了没反应」的死区。
+ */
+let pendingOpen = false;
 
 function onAction(event: Event) {
   const detail = (event as CustomEvent<{ action: string }>).detail;
   if (detail?.action) emit("radial-menu-action", detail);
 }
 
-/** 玻璃圆点击 → 展开环形菜单（转发给引擎中心按钮的 toggle） */
+/** 玻璃圆点击 → 展开环形菜单（转发给引擎中心按钮的 toggle）。
+ *  引擎未就绪时先记 pendingOpen，避免点击丢失。 */
 function onGlassClick() {
-  handle?.engine.toggle(true);
+  if (handle) {
+    handle.engine.toggle(true);
+  } else {
+    pendingOpen = true;
+  }
 }
 
 function onToggleEvent(e: Event) {
@@ -97,6 +108,25 @@ async function mountGlass() {
     }) as unknown as { destroy: () => void; ready?: Promise<unknown> };
   } catch (err) {
     console.warn("[SoftActionWheel] 玻璃壳初始化失败，回退 CSS：", err);
+  }
+}
+
+let glassScheduled = false;
+/**
+ * 延迟升级玻璃光效：优先用浏览器空闲时间，避免和首屏渲染/交互抢主线程。
+ * 玻璃只是「锦上添花」的折射效果，CSS 兜底外观已足够好看且可点，
+ * 所以放到空闲再加载，不拖慢 FAB 首个可用时机。
+ */
+function scheduleGlassUpgrade() {
+  if (glassScheduled || !props.anchor) return;
+  glassScheduled = true;
+  const run = () => {
+    void mountGlass();
+  };
+  if (typeof requestIdleCallback === "function") {
+    requestIdleCallback(run, { timeout: 2000 });
+  } else {
+    setTimeout(run, 200);
   }
 }
 
@@ -128,7 +158,15 @@ onMounted(() => {
   const center = host.querySelector?.(".rm-center") as HTMLElement | null;
   if (center) center.style.opacity = "0";
 
-  mountGlass();
+  // 引擎就绪：若用户在挂载前已点过「+」，补展开（消除点击死区）
+  if (pendingOpen && handle) {
+    pendingOpen = false;
+    handle.engine.toggle(true);
+  }
+
+  // 玻璃光效较重（WebGL + 动态 import）：不抢首屏，空闲时再升级。
+  // 在此之前按钮用 CSS 兜底外观，已完全可见可点，功能不受影响。
+  scheduleGlassUpgrade();
 });
 
 watch(
@@ -220,14 +258,25 @@ defineExpose({
   display: grid;
   place-items: center;
   pointer-events: auto;
-  /* 无玻璃时的观感兜底（WebGL 不可用） */
+  /* 无玻璃时的观感兜底（WebGL 不可用 / 尚未加载时也清晰可见） */
   background: radial-gradient(120% 120% at 32% 22%, rgba(255, 255, 255, 0.9), rgba(232, 238, 248, 0.7));
   border: 1px solid #d4d8e0;
   box-shadow: none;
+  /* 即时可交互反馈：一出现即可点，点了立刻有回应（不依赖引擎/WebGL 就绪） */
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.saw-glass:hover {
+  box-shadow: 0 2px 10px rgba(60, 85, 130, 0.18);
+}
+.saw-glass:active {
+  transform: scale(0.94);
 }
 
 .saw-glass-plus {
   position: relative;
+  z-index: 1;
   width: 17px;
   height: 17px;
   pointer-events: none;
