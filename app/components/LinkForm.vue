@@ -265,8 +265,20 @@ function snapshot(): LinkFormData {
   };
 }
 
+/** 识别接口返回：meta 字段 + 是否仅为域名兜底 */
+type RecognizeResult = Partial<LinkFormData> & { isFallback?: boolean };
+
+/** 取 URL 的主机名（去掉 www.），用于标题兜底占位 */
+function hostnameOf(target: string): string {
+  try {
+    return new URL(cleanUrl(target)).hostname.replace(/^www\./i, "");
+  } catch {
+    return "";
+  }
+}
+
 /** 调识别接口；返回识别结果，失败返回 null（不阻塞保存） */
-async function recognize(target: string, timeoutMs: number): Promise<Partial<LinkFormData> | null> {
+async function recognize(target: string, timeoutMs: number): Promise<RecognizeResult | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -303,9 +315,11 @@ async function handleSubmit() {
     isRecognizing.value = true;
     try {
       const meta = await recognize(data.url, 5000);
+      // 真标题优先；未识别到真实标题时用域名占位（不用完整 URL 当标题）
+      const fallbackTitle = hostnameOf(data.url);
       emit("submit", {
         ...data,
-        title: meta?.title || data.url,
+        title: meta && !meta.isFallback && meta.title ? meta.title : fallbackTitle,
         description: data.description || meta?.description || "",
         favicon: data.favicon || meta?.favicon || "",
       });
@@ -350,9 +364,19 @@ async function handleRecognize() {  url.value = cleanUrl(url.value);
     }
     // 只补空缺字段，不覆盖用户已输入的内容
     const filled: string[] = [];
-    if (!title.value.trim() && meta.title) {
-      title.value = meta.title;
-      filled.push("标题");
+    if (!title.value.trim()) {
+      if (!meta.isFallback && meta.title) {
+        // 抓到真实标题
+        title.value = meta.title;
+        filled.push("标题");
+      } else {
+        // 未识别到真实标题：用域名占位，并明确提示这是兜底而非识别结果
+        const fallback = hostnameOf(url.value);
+        if (fallback) {
+          title.value = fallback;
+          filled.push("标题（未识别到，已用域名占位）");
+        }
+      }
     }
     if (!description.value.trim() && meta.description) {
       description.value = meta.description;

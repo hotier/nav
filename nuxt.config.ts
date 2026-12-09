@@ -61,6 +61,10 @@ export default defineNuxtConfig({
     upstashRedisRestToken: "",
     resendApiKey: "",
     resendFrom: "",
+    // URL 识别第三方兜底服务的 key（均可选，留空则用匿名免费档）：
+    // NUXT_MICROLINK_API_KEY / NUXT_JINA_API_KEY
+    microlinkApiKey: "",
+    jinaApiKey: "",
     // nuxt-auth-utils 密封会话：password 由 NUXT_SESSION_PASSWORD 注入（构建产物中只读，不可运行期赋值）
     session: {
       name: "onenav_session",

@@ -16,7 +16,14 @@ export default defineApiHandler(async (event) => {
 
   const meta = await recognizeUrl(url);
 
-  // 标题或图标任一识别成功即视为有效
-  if (!meta.title && !meta.favicon) return fail(event, 500, "获取网页信息失败");
+  // 只有抓到真实标题才算识别成功；仅拿到域名兜底（isFallback）时标题为空，
+  // 不应作为成功回填。前端据 isFallback 决定是否用域名占位。
+  if (!meta.title) {
+    return {
+      ...meta,
+      isFallback: true,
+      title: "",
+    };
+  }
   return meta;
 });

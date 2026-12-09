@@ -4,6 +4,11 @@ interface RecognizedMeta {
   title: string;
   description?: string;
   favicon?: string;
+  /**
+   * 标题是否为「域名兜底」而非真实抓取结果。
+   * true 表示没抓到页面真实标题（title 为空），前端不应把域名回填到标题框。
+   */
+  isFallback?: boolean;
 }
 
 /** 单次抓取超时（ms） */
@@ -473,9 +478,95 @@ function pickDescription(candidates: string[], title: string): string {
   return "";
 }
 
-/** 兜底标题用域名（去掉 www.），比留空更容易被用户接受。 */
-function prettyHostname(parsed: URL): string {
-  return parsed.hostname.replace(/^www\./i, "") || parsed.hostname;
+/* --------------------------- 第三方元数据服务（降级兜底） --------------------------- */
+/*
+ * 本地自抓（fetchHtml + 正则解析）对普通站足够，且零成本、无配额。
+ * 但对「境外站被墙 / 首字节慢 / 反爬挑战页 / 纯 SPA 无 title」这类抓不到的情况，
+ * 引入第三方服务兜底。各家返回结构完全不同，这里统一归一成 RecognizedMeta：
+ *
+ *  - Microlink：{ status:"success", data:{ title, description, ... } }
+ *              失败：{ status:"fail", code:"ERATE"|..., message }（含限流）
+ *  - Jina Reader（Accept: application/json）：
+ *              { code:200, status:20000, data:{ title, description, url, finalUrl, content } }
+ *              纯文本模式下是 "Title: ...\n\nMarkdown Content: ..."，这里只用 JSON 模式。
+ *
+ * 约定：
+ *  - 只在「本地没拿到真实标题」时调用，避免浪费第三方配额；
+ *  - favicon 仍统一走 buildFaviconProxyUrl，不采用第三方返回的 logo，保证前端口径一致；
+ *  - 任一服务失败/超时/限流 → 返回 null，静默跳到下一级，不抛异常；
+ *  - 拿到的 title 仍要过 isUsableTitle，避免把反爬挑战页标题（如 "Just a moment"）当成结果。
+ */
+
+/** 第三方单次请求超时（ms）：比本地抓取给更多时间，因为要等服务端渲染 */
+const REMOTE_TIMEOUT = 8000;
+
+function pickRemoteTitle(candidate: unknown, description: unknown): {
+  title: string;
+  description: string;
+} {
+  const t = typeof candidate === "string" ? normalizeText(candidate, TITLE_MAX_LENGTH) : "";
+  const d = typeof description === "string" ? normalizeText(description, DESC_MAX_LENGTH) : "";
+  return { title: isUsableTitle(t) ? t : "", description: d };
+}
+
+/** Microlink 归一化。返回 null 表示不可用（失败 / 限流 / 无有效标题）。 */
+async function fetchFromMicrolink(url: string): Promise<RecognizedMeta | null> {
+  const endpoint =
+    "https://api.microlink.io/?meta=true&url=" + encodeURIComponent(url);
+  const apiKey = useRuntimeConfig().microlinkApiKey?.trim();
+  try {
+    const res = await fetch(endpoint, {
+      headers: apiKey ? { "x-api-key": apiKey } : {},
+      signal: AbortSignal.timeout(REMOTE_TIMEOUT),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as {
+      status?: string;
+      code?: string;
+      data?: { title?: unknown; description?: unknown };
+    };
+    // status==="success" 且拿到有效标题才算数；fail（含 ERATE 限流）直接放弃
+    if (body.status !== "success" || !body.data) return null;
+    const { title, description } = pickRemoteTitle(body.data.title, body.data.description);
+    if (!title) return null;
+    return { title, description: description || undefined };
+  } catch {
+    return null;
+  }
+}
+
+/** Jina Reader 归一化（强制 JSON 模式）。返回 null 表示不可用。 */
+async function fetchFromJina(url: string): Promise<RecognizedMeta | null> {
+  const endpoint = "https://r.jina.ai/" + url;
+  const apiKey = useRuntimeConfig().jinaApiKey?.trim();
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  try {
+    const res = await fetch(endpoint, {
+      headers,
+      signal: AbortSignal.timeout(REMOTE_TIMEOUT),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as {
+      code?: number;
+      data?: { title?: unknown; description?: unknown };
+    };
+    // JSON 模式成功码 200；data.title 可能为空，此时降到 data.description 也没有意义
+    if (body.code !== 200 || !body.data) return null;
+    const { title, description } = pickRemoteTitle(body.data.title, body.data.description);
+    if (!title) return null;
+    return { title, description: description || undefined };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 依次尝试第三方服务，返回第一个有效结果。
+ * 顺序可按需调整：Microlink 字段最全、免 key；Jina 对中文正文更友好、免 key。
+ */
+async function fetchFromRemoteProviders(url: string): Promise<RecognizedMeta | null> {
+  return (await fetchFromMicrolink(url)) ?? (await fetchFromJina(url)) ?? null;
 }
 
 /* ----------------------------------- 主流程 ---------------------------------- */
@@ -581,8 +672,8 @@ export async function recognizeUrl(url: string): Promise<RecognizedMeta> {
   if (client) {
     try {
       const cached = await client.get<RecognizedMeta>(cacheKey);
-      // 只信任有标题的缓存：favicon 是无条件生成的，不能作为命中依据
-      if (cached && cached.title) return cached;
+      // 只信任有「真实标题」的缓存：favicon 是无条件生成的，域名兜底也不能作为命中依据
+      if (cached && cached.title && !cached.isFallback) return cached;
     } catch {
       // 忽略缓存异常，走真实抓取
     }
@@ -598,16 +689,29 @@ export async function recognizeUrl(url: string): Promise<RecognizedMeta> {
   } catch {
     // 解析异常（畸形 HTML / 超大 JSON-LD 等）不应影响接口，按未取到处理
   }
+
+  // 本地没拿到真实标题 → 依次尝试第三方服务兜底（Microlink → Jina）。
+  // 每级失败/限流/超时都静默跳过，全部失败再退回域名兜底。
+  if (!parsed.title) {
+    const remote = await fetchFromRemoteProviders(cleanedUrl);
+    if (remote?.title) {
+      parsed = { title: remote.title, description: remote.description ?? "" };
+    }
+  }
+
   const weak = !parsed.title;
 
   // favicon 统一使用 faviconsnap 中转 URL（faviconsnap 负责识别站点、转中图 + 缓存），
   // 前端可直接作为 <img> src，无需再经过本地 /api/favicon 代理
   const favicon = buildFaviconProxyUrl(cleanedUrl);
 
+  // 关键修复：抓到真实标题才回填 title；否则 title 置空并用 isFallback 标记，
+  // 交给前端决定是否展示「域名」为占位，避免把域名当成标题直接存库/回填。
   const result: RecognizedMeta = {
-    title: parsed.title || prettyHostname(parsedUrl),
+    title: parsed.title,
     description: parsed.description || undefined,
     favicon: favicon || undefined,
+    isFallback: weak || undefined,
   };
 
   if (client) {
